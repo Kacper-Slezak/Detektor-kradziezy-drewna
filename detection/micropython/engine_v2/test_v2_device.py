@@ -169,3 +169,62 @@ class StateMachineTest(unittest.TestCase):
     def test_heartbeat_unchanged(self):
         self.wake(self.m.machine.RTC_WAKE, 0.0)
         self.assertEqual(self.log[0], ('tx', 2))
+
+
+class DemoFirmwareTest(FirmwareTest):
+    """deploy/v2_pokaz/main.py: demo model + background calibration at power-on."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        from pathlib import Path
+        import firmware_runner
+        here = Path(__file__).resolve().parent
+        cls.mod = firmware_runner.load_main(here.parent / 'deploy' / 'v2_pokaz' / 'main.py', 'fw_pokaz')
+        cls.run_fw = staticmethod(firmware_runner.run_session)
+        cls.model = json.loads((here / 'model_pokaz.json').read_text())
+
+    def setUp(self):
+        import types
+        self.nvs = {}
+        self.mod.pycom = types.SimpleNamespace(nvs_get=lambda k: self.nvs.get(k),
+                                               nvs_set=lambda k, v: self.nvs.__setitem__(k, v))
+
+    def test_demo_flag(self):
+        self.assertTrue(self.mod.V2_TRYB_POKAZ)
+        self.assertEqual(self.mod.V2_CONFIRM_SLEEP_MS, 15000)
+
+    def test_thresholds_follow_background(self):
+        m = self.mod
+        self.assertEqual(m._v2_progi(), (m.V2_T_SUSP, m.V2_T_HIGH))      # not calibrated
+        self.nvs[m.V2_NVS_TLO] = 100000 + 150                            # background logit 1.5
+        ts, th = m._v2_progi()
+        self.assertAlmostEqual(ts, max(m.V2_T_SUSP, 1.5 + m.V2_MARGINES_SUSP))
+        self.assertAlmostEqual(th, max(m.V2_T_HIGH, 1.5 + m.V2_MARGINES_HIGH))
+
+    def test_loud_background_blocks_suspicion(self):
+        m = self.mod
+        c = _session(6, 'engine')
+        self.run_fw(m, c)
+        lg = m.V2_OSTATNI[0]
+        self.nvs[m.V2_NVS_TLO] = 100000 + int(round((lg - 1.0) * 100))  # background just below
+        self.run_fw(m, c)
+        self.assertFalse(m.V2_OSTATNI[1])
+
+    def test_boot_calibrates(self):
+        m = self.mod
+        m.machine.wake_reason = lambda: (-1, None)
+        m.idz_spac_na_czujniki = lambda: None
+        m.polacz_wifi = lambda: None
+        m.wyslij_payload = lambda r: None
+        real = m.analizuj_sygnaly
+
+        def fake(mic, vib, prog=None):
+            m.V2_OSTATNI[0] = -0.7
+            return False, 0, 30
+        m.analizuj_sygnaly = fake
+        try:
+            m.main()
+        finally:
+            m.analizuj_sygnaly = real
+        self.assertEqual(self.nvs[m.V2_NVS_TLO], 100000 - 70)

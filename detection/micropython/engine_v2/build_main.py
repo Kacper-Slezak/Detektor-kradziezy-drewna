@@ -5,15 +5,19 @@ Takes deploy/burst/main.py (Wi-Fi, frames, sleep, ADC capture stay unchanged), r
 replaces `main()` with a version that confirms a suspicious session with a second one
 after a short timer sleep.
 
-    python build_main.py
+    python build_main.py              -> deploy/v2/main.py        (field, model_v2.json)
+    TG_VARIANT=pokaz python build_main.py -> deploy/v2_pokaz/main.py (loudspeaker demo, model_pokaz.json)
 """
 
 import json
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / 'deploy' / 'burst' / 'main.py'
-OUT = HERE.parent / 'deploy' / 'v2' / 'main.py'
+POKAZ = os.environ.get('TG_VARIANT', '') == 'pokaz'
+OUT = HERE.parent / 'deploy' / ('v2_pokaz' if POKAZ else 'v2') / 'main.py'
+MODEL = HERE / ('model_pokaz.json' if POKAZ else 'model_v2.json')
 
 ANALYSE = '''
 
@@ -25,6 +29,23 @@ V2_PO_ALARMIE_MS = 60000 if V2_TRYB_POKAZ else CZAS_SNU_SZTYWNEGO_MS
 V2_NVS_KEY = "v2_conf"
 V2_MODELS = {models}
 V2_OSTATNI = [0.0, False]       # last session: mean logit, suspicious
+V2_NVS_TLO = "v2_tlo"           # demo: logit of the corridor background, recorded at power-on
+V2_MARGINES_SUSP = 1.5          # demo: suspicious only this far above the background
+V2_MARGINES_HIGH = 2.5
+
+
+def _v2_progi():
+    """(T_SUSP, T_HIGH); in demo mode raised above the calibrated background."""
+    if not V2_TRYB_POKAZ:
+        return V2_T_SUSP, V2_T_HIGH
+    try:
+        v = pycom.nvs_get(V2_NVS_TLO)
+    except Exception:
+        v = None
+    if not v:
+        return V2_T_SUSP, V2_T_HIGH
+    tlo = (v - 100000) / 100.0
+    return max(V2_T_SUSP, tlo + V2_MARGINES_SUSP), max(V2_T_HIGH, tlo + V2_MARGINES_HIGH)
 
 
 def _v2_sig(x):
@@ -52,10 +73,11 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
     for m in V2_MODELS:
         lg += score(vec, m)
     lg /= len(V2_MODELS)
-    susp = lg >= V2_T_SUSP
+    ts, th = _v2_progi()
+    susp = lg >= ts
     V2_OSTATNI[0] = lg
     V2_OSTATNI[1] = susp
-    hi = V2_T_HIGH if prog is None else prog
+    hi = th if prog is None else prog
     czy = lg >= hi or (vib_aktywny and susp)
     conf = int(round(100.0 * _v2_sig(lg)))
     if vib_aktywny and czy:
@@ -128,7 +150,7 @@ def main():
         vib = (prev & 2) != 0 or (pin_vib is not None and pin_vib.value() == 1)
         print("Wake: RTC confirm")
         try:
-            czy, et, conf = analizuj_sygnaly(True, vib, prog=V2_T_SUSP)
+            czy, et, conf = analizuj_sygnaly(True, vib, prog=_v2_progi()[0])
             print("Confirm result: alarm/conf/logit", czy, conf, V2_OSTATNI[0])
             if czy:
                 _v2_alarm(conf, vib)
@@ -172,6 +194,15 @@ def main():
     else:
         print("Boot: wake reason", pw)
         _v2_nvs_set(V2_NVS_KEY, 0)
+        if V2_TRYB_POKAZ:
+            # demo: 10 s of the quiet corridor sets the background level (keep the speaker silent)
+            _v2_nvs_set(V2_NVS_TLO, 0)
+            try:
+                analizuj_sygnaly(True, False)
+                _v2_nvs_set(V2_NVS_TLO, int(round(V2_OSTATNI[0] * 100.0)) + 100000)
+                print("Demo background logit", V2_OSTATNI[0], "thresholds", _v2_progi())
+            except Exception as e:
+                print("Calib err:", e)
         ramka = przygotuj_ramke_boot(_nvs_inc("boot_id", True), FIRMWARE_VER, 1, 100)
         gc.collect()
         try:
@@ -233,13 +264,16 @@ def build():
     b = base.index('def _nvs_inc')
     c = base.index('def main():')
     d = base.index('if __name__ == "__main__":')
-    model = json.loads((HERE / 'model_v2.json').read_text())
+    model = json.loads(MODEL.read_text())
     models = '(\n    ' + ',\n    '.join(fmt_model(m) for m in model['models']) + ',\n)'
     out = (base[:a] + device_code()
            + ANALYSE.format(t_high=round(model['T_HIGH'], 4), t_susp=round(model['T_SUSP'], 4),
                             models=models)
            + '\n' + base[b:c] + MAIN + base[d:])
-    out = out.replace('FIRMWARE_VER = 1', 'FIRMWARE_VER = 2')
+    out = out.replace('FIRMWARE_VER = 1', 'FIRMWARE_VER = %d' % (3 if POKAZ else 2))
+    if POKAZ:
+        out = out.replace('V2_TRYB_POKAZ = False ', 'V2_TRYB_POKAZ = True  ', 1)
+        assert 'V2_TRYB_POKAZ = True' in out
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(out)
     compile(out, str(OUT), 'exec')
