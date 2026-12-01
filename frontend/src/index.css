@@ -137,6 +137,14 @@
     }
 }
 /* Sensor pins on the map (SensorMap.tsx); the alarm pin pulses */
+/* the new place waits on the phone: faded, with a dashed ring */
+.sensor-pin--pending {
+  opacity: 0.6;
+  outline: 2px dashed var(--color-amber-600);
+  outline-offset: 2px;
+  border-radius: 9999px;
+}
+
 .sensor-pin--alarm::after {
   content: "";
   position: absolute;

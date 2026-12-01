@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setToken } from '@/api/client'
 import type { Sensor, User } from '@/api/types'
 import { savedSensors, saveSensors, savedUser, saveUser } from '@/lib/offline'
+import { queuedMounts, queueMount } from '@/lib/outbox'
 
 // "no internet" is faked for the two requests the map needs; everything else is the mock
 vi.mock('@/api/auth', async (importOriginal) => {
@@ -13,11 +14,11 @@ vi.mock('@/api/auth', async (importOriginal) => {
 })
 vi.mock('@/api/sensors', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/sensors')>()
-  return { ...original, listSensors: vi.fn(original.listSensors) }
+  return { ...original, listSensors: vi.fn(original.listSensors), mountSensor: vi.fn(original.mountSensor) }
 })
 
 const { me } = await import('@/api/auth')
-const { listSensors } = await import('@/api/sensors')
+const { listSensors, mountSensor } = await import('@/api/sensors')
 const { default: App } = await import('./App')
 
 const noInternet = () => Promise.reject(new TypeError('Failed to fetch'))
@@ -51,6 +52,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
   vi.mocked(me).mockClear()
   vi.mocked(listSensors).mockClear()
+  vi.mocked(mountSensor).mockClear()
 })
 
 describe('without the internet', () => {
@@ -117,5 +119,81 @@ describe('with the internet', () => {
 
     expect(savedUser()).toBeNull()
     expect(savedSensors('blazej')).toBeNull()
+  })
+})
+
+describe('changes saved without the internet', () => {
+  // a new place for the sensor from the saved list
+  const moved = { name: 'Nowy skład', lat: 50.07, lon: 19.95 }
+  // no such sensor in the mock, so the server refuses it (404)
+  const unknownId = '70B3D57ED00FFFFF'
+
+  it('shows the waiting move on the map, with how many changes wait', async () => {
+    setToken('mock-3')
+    saveUser(blazej)
+    saveSensors('blazej', [sensor])
+    queueMount('blazej', sensor.id, moved)
+    vi.mocked(me).mockImplementationOnce(noInternet)
+    vi.mocked(listSensors).mockImplementationOnce(noInternet)
+    vi.mocked(mountSensor).mockImplementationOnce(noInternet)
+
+    render(<App />)
+
+    expect(await screen.findByTitle('Nowy skład: Działa (Czeka na wysłanie)', {}, mapTimeout)).toBeInTheDocument()
+    expect(screen.getByText('1 zmiana czeka na wysłanie')).toBeInTheDocument()
+    // tried at the start, still waiting
+    expect(mountSensor).toHaveBeenCalledWith(sensor.id, moved)
+    expect(queuedMounts('blazej')).toHaveLength(1)
+
+  })
+
+  it('sends them when the server answers again', async () => {
+    setToken('mock-3')
+    saveUser(blazej)
+    queueMount('blazej', sensor.id, moved)
+
+    render(<App />)
+
+    expect(await screen.findByText('Wysłano 1 zapisaną zmianę', {}, mapTimeout)).toBeInTheDocument()
+    expect(queuedMounts('blazej')).toEqual([])
+    expect(screen.queryByText(/czeka na wysłanie/)).not.toBeInTheDocument()
+  })
+
+  it('shows a refused change with what the server said, and lets the forester discard it', async () => {
+    setToken('mock-3')
+    saveUser(blazej)
+    queueMount('blazej', unknownId, moved)
+
+    render(<App />)
+
+    const refused = await screen.findByRole('alert', {}, mapTimeout)
+    expect(refused).toHaveTextContent('Serwer nie przyjął zmiany „Nowy skład”: Nie ma czujnika 70B3D57ED00FFFFF')
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Odrzuć' }))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(queuedMounts('blazej')).toEqual([])
+  })
+
+  it('warns before logging out when something was not sent', async () => {
+    setToken('mock-3')
+    saveUser(blazej)
+    queueMount('blazej', unknownId, moved)
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('alert', {}, mapTimeout)
+
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.click(await screen.findByRole('button', { name: 'Wyloguj' }))
+
+    expect(await screen.findByText('1 zmiana nie została jeszcze wysłana. Po wylogowaniu przepadnie.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Anuluj' }))
+    expect(queuedMounts('blazej')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Wyloguj' }))
+    await user.click(await screen.findByRole('button', { name: 'Wyloguj mimo to' }))
+
+    expect(await screen.findByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument()
+    expect(queuedMounts('blazej')).toEqual([])
   })
 })

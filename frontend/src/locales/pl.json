@@ -290,7 +290,29 @@
       "denied": "Brak zgody na lokalizację. Zezwól na nią w ustawieniach przeglądarki",
       "unavailable": "Nie udało się ustalić pozycji. Sprawdź, czy GPS jest włączony",
       "timeout": "Szukanie pozycji trwało za długo. Spróbuj ponownie"
-    }
+    },
+    "offlineHint": "Brak internetu: zapis zostanie w telefonie i wyśle się sam, gdy wróci zasięg."
+  },
+  "outbox": {
+    "pin": "Czeka na wysłanie",
+    "queued": "Zapisano w telefonie: {{name}}. Wyślę, gdy wróci internet.",
+    "waiting_one": "{{count}} zmiana czeka na wysłanie",
+    "waiting_few": "{{count}} zmiany czekają na wysłanie",
+    "waiting_many": "{{count}} zmian czeka na wysłanie",
+    "waiting_other": "{{count}} zmiany czekają na wysłanie",
+    "sent_one": "Wysłano {{count}} zapisaną zmianę",
+    "sent_few": "Wysłano {{count}} zapisane zmiany",
+    "sent_many": "Wysłano {{count}} zapisanych zmian",
+    "sent_other": "Wysłano {{count}} zapisanej zmiany",
+    "rejected": "Serwer nie przyjął zmiany „{{name}}”: {{message}}",
+    "retry": "Spróbuj ponownie",
+    "drop": "Odrzuć",
+    "logoutWarning_one": "{{count}} zmiana nie została jeszcze wysłana. Po wylogowaniu przepadnie.",
+    "logoutWarning_few": "{{count}} zmiany nie zostały jeszcze wysłane. Po wylogowaniu przepadną.",
+    "logoutWarning_many": "{{count}} zmian nie zostało jeszcze wysłanych. Po wylogowaniu przepadną.",
+    "logoutWarning_other": "{{count}} zmiany nie zostały jeszcze wysłane. Po wylogowaniu przepadną.",
+    "logoutAnyway": "Wyloguj mimo to",
+    "cancel": "Anuluj"
   },
   "release": {
     "open": "Wycisz na czas wywozu",

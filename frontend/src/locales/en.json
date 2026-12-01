@@ -293,7 +293,29 @@
       "denied": "No permission for the location. Allow it in the browser settings",
       "unavailable": "Could not find the location. Check that GPS is on",
       "timeout": "Finding the location took too long. Try again"
-    }
+    },
+    "offlineHint": "No internet: the change stays on the phone and is sent by itself when the signal is back."
+  },
+  "outbox": {
+    "pin": "Waiting to be sent",
+    "queued": "Saved on the phone: {{name}}. It will be sent when the internet is back.",
+    "waiting_one": "{{count}} change waiting to be sent",
+    "waiting_few": "{{count}} changes waiting to be sent",
+    "waiting_many": "{{count}} changes waiting to be sent",
+    "waiting_other": "{{count}} changes waiting to be sent",
+    "sent_one": "Sent {{count}} saved change",
+    "sent_few": "Sent {{count}} saved changes",
+    "sent_many": "Sent {{count}} saved changes",
+    "sent_other": "Sent {{count}} saved changes",
+    "rejected": "The server did not accept the change “{{name}}”: {{message}}",
+    "retry": "Try again",
+    "drop": "Discard",
+    "logoutWarning_one": "{{count}} change has not been sent yet. It will be lost after logging out.",
+    "logoutWarning_few": "{{count}} changes have not been sent yet. They will be lost after logging out.",
+    "logoutWarning_many": "{{count}} changes have not been sent yet. They will be lost after logging out.",
+    "logoutWarning_other": "{{count}} changes have not been sent yet. They will be lost after logging out.",
+    "logoutAnyway": "Log out anyway",
+    "cancel": "Cancel"
   },
   "release": {
     "open": "Mute for timber pickup",

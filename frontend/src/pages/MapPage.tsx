@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bell, KeyRound, LocateFixed, LogOut, Map as MapIcon, Menu, Truck } from 'lucide-react'
 import { cn } from 'cn'
 
 import { ApiError } from '@/api/client'
 import { listSensors } from '@/api/sensors'
-import type { Release, Sensor, User } from '@/api/types'
+import type { Release, Sensor, SensorMount, User } from '@/api/types'
 import { EndReleaseConfirm } from '@/components/EndReleaseConfirm'
 import { InstallButton } from '@/components/InstallButton'
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { REFRESH_MS } from '@/lib/refresh'
 import { isOffline, savedSensors, saveSensors } from '@/lib/offline'
+import { dropMount, queuedMounts, queueMount, retryMount, sendQueued, withQueued } from '@/lib/outbox'
 import { goTo, parseRoute, type Route } from '@/lib/route'
 import { formatDateTime, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
 import { AlarmsPage } from '@/pages/AlarmsPage'
@@ -32,6 +33,9 @@ const VIEW_BUTTON = 'h-11 gap-2 px-3 text-base [&_svg]:size-5!'
 
 // order of the legend: what needs attention first
 const LEGEND: Status[] = ['alarm', 'silent', 'muted', 'ok', 'inactive']
+
+// how often the phone tries to send what was saved without the internet
+const OUTBOX_RETRY_MS = 20_000
 
 interface MapPageProps {
   user: User
@@ -61,6 +65,12 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const [endingRelease, setEndingRelease] = useState<Sensor | null>(null)
   // what the forester has just done (mounted, moved, muted...), for the message over the map
   const [notice, setNotice] = useState<string | null>(null)
+  // mounts and moves saved on the phone without the internet, waiting to be sent
+  const [queued, setQueued] = useState(() => queuedMounts(user.login))
+  // the menu asks before logging out when something would be lost
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  // one sending at a time: the timer, the "online" event and "Try again" may meet
+  const sending = useRef(false)
 
   useEffect(() => {
     // the phone's back button
@@ -109,12 +119,46 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     }
   }, [sensorsKey, t, user.login])
 
-  const mounted = (sensors ?? []).filter((s) => s.lat !== null)
+  const sendQueue = useCallback(async () => {
+    if (sending.current || !queuedMounts(user.login).some((e) => !e.rejected)) return
+    sending.current = true
+    try {
+      const sent = await sendQueued(user.login)
+      setQueued(queuedMounts(user.login))
+      if (sent.length > 0) {
+        setNotice(t('outbox.sent', { count: sent.length }))
+        setSensorsKey((k) => k + 1)
+      }
+    } finally {
+      sending.current = false
+    }
+  }, [t, user.login])
+
+  // at the start, when the phone gets the network back, and every now and then (the phone may
+  // have the network while the server is still out of reach)
+  useEffect(() => {
+    void sendQueue()
+    const onOnline = () => void sendQueue()
+    window.addEventListener('online', onOnline)
+    const timer = setInterval(onOnline, OUTBOX_RETRY_MS)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      clearInterval(timer)
+    }
+  }, [sendQueue])
+
+  // what the forester sees: the server's list with the waiting changes already in place
+  const shown = useMemo(() => (sensors === null ? null : withQueued(sensors, queued)), [sensors, queued])
+  const pendingIds = useMemo(() => new Set(queued.map((e) => e.sensorId)), [queued])
+  const waiting = queued.filter((e) => !e.rejected).length
+  const rejected = queued.filter((e) => e.rejected)
+
+  const mounted = (shown ?? []).filter((s) => s.lat !== null)
   // the sensor from the address (/sensors/<id>, a push about it); not on the map when it was
   // taken down in the meantime or belongs to another range
   const focusId = route.view === 'map' ? (route.sensorId ?? null) : null
   const focusMissing = focusId !== null && sensors !== null && !mounted.some((s) => s.id === focusId)
-  const unmountedSensors = (sensors ?? []).filter((s) => s.lat === null)
+  const unmountedSensors = (shown ?? []).filter((s) => s.lat === null)
   // api.md: only a forester mounts (the district manager would get 403)
   const canMount = user.role === 'forester' && unmountedSensors.length > 0
 
@@ -125,6 +169,25 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     setNotice(t(moving ? 'mount.moved' : 'mount.saved', { name: sensor.name ?? sensor.id }))
     closeMount()
     reloadSensors()
+  }
+
+  // no server when saving: the change waits on the phone, the pin moves already
+  function handleQueued(sensorId: string, mount: SensorMount) {
+    queueMount(user.login, sensorId, mount)
+    setQueued(queuedMounts(user.login))
+    setNotice(t('outbox.queued', { name: mount.name }))
+    closeMount()
+  }
+
+  function retryQueued(sensorId: string) {
+    retryMount(user.login, sensorId)
+    setQueued(queuedMounts(user.login))
+    void sendQueue()
+  }
+
+  function dropQueued(sensorId: string) {
+    dropMount(user.login, sensorId)
+    setQueued(queuedMounts(user.login))
   }
 
   function startMove(sensor: Sensor) {
@@ -164,9 +227,9 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     count: mounted.filter((s) => statusOf(s) === status).length,
   })).filter(({ count }) => count > 0)
   // sensors with an alarm that waits for the forester; refreshed together with the map
-  const openAlarms = (sensors ?? []).filter((s) => s.open_alarm_id !== null).length
+  const openAlarms = (shown ?? []).filter((s) => s.open_alarm_id !== null).length
   // a sensor is muted only while a release lasts, so this is the number of ongoing releases
-  const ongoingReleases = (sensors ?? []).filter((s) => s.muted_until !== null).length
+  const ongoingReleases = (shown ?? []).filter((s) => s.muted_until !== null).length
   // three labels do not fit a narrow phone: there only the open view keeps its label,
   // the others show the icon (the screen reader still reads the whole name)
   const label = (of: View) => cn(view !== of && 'max-sm:sr-only')
@@ -236,7 +299,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
             // a new release from the address starts the page again
             key={route.releaseId ?? 'list'}
             focusId={route.releaseId ?? null}
-            sensors={sensors ?? []}
+            sensors={shown ?? []}
             canEnd={user.role === 'forester'}
             onEnded={reloadSensors}
           />
@@ -254,8 +317,9 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </p>
         ) : (
           <SensorMap
-            sensors={sensors ?? []}
+            sensors={shown ?? []}
             focusId={focusId}
+            pendingIds={pendingIds}
             // api.md: a forester moves and mutes sensors of their range (the district manager would get 403)
             onMove={user.role === 'forester' ? startMove : undefined}
             onRelease={user.role === 'forester' ? startRelease : undefined}
@@ -289,6 +353,33 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
                 {t('map.offline', { time: formatDateTime(dataFrom, i18n.language) })}
               </p>
             )}
+            {waiting > 0 && (
+              <p
+                role="status"
+                className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900 shadow ring-1 ring-amber-600/30 dark:bg-amber-950 dark:text-amber-200"
+              >
+                {t('outbox.waiting', { count: waiting })}
+              </p>
+            )}
+            {rejected.map((entry) => (
+              <div
+                key={entry.sensorId}
+                role="alert"
+                className="pointer-events-auto flex max-w-md flex-col gap-2 rounded-lg bg-card px-3 py-2 text-sm shadow ring-1 ring-destructive/40"
+              >
+                <p className="text-destructive">
+                  {t('outbox.rejected', { name: entry.mount.name, message: entry.rejected })}
+                </p>
+                <div className="flex gap-2">
+                  <Button className="h-11 px-3 text-base" variant="outline" onClick={() => retryQueued(entry.sensorId)}>
+                    {t('outbox.retry')}
+                  </Button>
+                  <Button className="h-11 px-3 text-base" variant="ghost" onClick={() => dropQueued(entry.sensorId)}>
+                    {t('outbox.drop')}
+                  </Button>
+                </div>
+              </div>
+            ))}
             {error && (
               <p role="alert" className="rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow ring-1 ring-foreground/10">
                 {error}
@@ -297,7 +388,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </div>
         )}
 
-        {view === 'map' && sensors && (
+        {view === 'map' && shown && (
           <section
             aria-label={t('map.legend')}
             className="absolute bottom-6 left-3 z-10 flex flex-col gap-1 rounded-lg bg-card/95 p-3 text-sm shadow ring-1 ring-foreground/10"
@@ -341,9 +432,23 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </SheetHeader>
           {/* the form starts empty each time the panel opens */}
           {moving ? (
-            <MountSensorForm key={moving.id} sensors={[moving]} onMounted={handleMounted} moving />
+            <MountSensorForm
+              key={moving.id}
+              sensors={[moving]}
+              onMounted={handleMounted}
+              moving
+              offline={dataFrom !== null}
+              onQueued={handleQueued}
+            />
           ) : (
-            mountOpen && <MountSensorForm sensors={unmountedSensors} onMounted={handleMounted} />
+            mountOpen && (
+              <MountSensorForm
+                sensors={unmountedSensors}
+                onMounted={handleMounted}
+                offline={dataFrom !== null}
+                onQueued={handleQueued}
+              />
+            )
           )}
         </SheetContent>
       </Sheet>
@@ -375,7 +480,13 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
         </SheetContent>
       </Sheet>
 
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+      <Sheet
+        open={menuOpen}
+        onOpenChange={(open) => {
+          setMenuOpen(open)
+          setConfirmLogout(false)
+        }}
+      >
         <SheetContent closeLabel={t('admin.closeMenu')}>
           <SheetHeader>
             <SheetTitle>{user.full_name}</SheetTitle>
@@ -398,10 +509,29 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               <KeyRound />
               {t('home.changePassword')}
             </Button>
-            <Button variant="ghost" className="justify-start" onClick={onLogout}>
-              <LogOut />
-              {t('home.logout')}
-            </Button>
+            {confirmLogout ? (
+              <div role="alert" className="flex flex-col gap-2 rounded-lg bg-destructive/10 p-2 text-sm">
+                <p>{t('outbox.logoutWarning', { count: queued.length })}</p>
+                <div className="flex gap-2">
+                  <Button variant="destructive" className="h-11 px-3 text-base" onClick={onLogout}>
+                    {t('outbox.logoutAnyway')}
+                  </Button>
+                  <Button variant="ghost" className="h-11 px-3 text-base" onClick={() => setConfirmLogout(false)}>
+                    {t('outbox.cancel')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                variant="ghost"
+                className="justify-start"
+                // what waits on the phone is lost at logout, so first a warning
+                onClick={() => (queued.length > 0 ? setConfirmLogout(true) : onLogout())}
+              >
+                <LogOut />
+                {t('home.logout')}
+              </Button>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-1 border-t px-1 pt-2">
               <ThemeSwitcher />
               <LanguageSwitcher />
