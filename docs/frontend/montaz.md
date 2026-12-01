@@ -1,6 +1,6 @@
 # Montaż czujnika
 
-Admin dodaje czujnik w panelu (bez lokalizacji), a leśniczy montuje go na miejscu: staje przy składzie, nadaje nazwę i zapisuje pozycję z GPS telefonu. Od tej chwili czujnik ma pinezkę na mapie.
+Admin dodaje czujnik w panelu (bez lokalizacji), a leśniczy montuje go na miejscu: staje przy składzie, nadaje nazwę i zapisuje pozycję z GPS telefonu albo wskazuje miejsce na mapie. Od tej chwili czujnik ma pinezkę na mapie.
 
 ## Jak to wygląda
 
@@ -10,6 +10,7 @@ Admin dodaje czujnik w panelu (bez lokalizacji), a leśniczy montuje go na miejs
    - **Nazwa**: wymagana, do 100 znaków, np. „Skład przy drodze 5”
    - **Pobierz pozycję**: telefon pyta o zgodę na lokalizację, potem widać współrzędne i dokładność, np. `50.06123, 19.95123 · ±8 m`. Przycisk zmienia się na **Pobierz ponownie**
    - przy dokładności gorszej niż **50 m** pojawia się ostrzeżenie „Słaba dokładność, spróbuj ponownie na otwartym terenie”. Zapisać i tak można
+   - **Wskaż na mapie**: zamiast GPS-u, opis niżej w „Wskazanie na mapie”
    - **Zapisz** jest aktywny, gdy jest wybrany czujnik, nazwa i pozycja
 3. po zapisaniu panel się zamyka, nad mapą pojawia się „Zamontowano: Skład przy drodze 5”, a mapa od razu pobiera czujniki na nowo
 4. nowa pinezka jest pomarańczowa („Bez kontaktu”), dopóki czujnik nic nie wyśle. Po pierwszej ramce robi się zielona
@@ -28,6 +29,27 @@ Gdy drewno zostało wywiezione, a czujnik trafia na inny skład, leśniczy przen
 3. nad mapą pojawia się „Przeniesiono: Skład przy paśniku”, a pinezka od razu przeskakuje w nowe miejsce
 
 Przeniesienie nie zmienia stanu czujnika: alarm, wyciszenie i historia zostają przy nim.
+
+## Wskazanie na mapie
+
+Gdy GPS jest słaby (gęsty las) albo trzeba poprawić pozycję z biura, leśniczy wskazuje miejsce sam:
+
+1. w formularzu montażu albo przeniesienia **Wskaż na mapie**
+2. w panelu pojawia się mała mapa z czerwonym krzyżykiem na środku i podpowiedzią „Przesuń mapę, aż skład będzie pod krzyżykiem.” Mapę przesuwa się palcem, myszką albo strzałkami
+3. **Tu** zapisuje miejsce pod krzyżykiem: pod spodem widać np. `50.06123, 19.95123 · wskazane na mapie` (zamiast „±8 m”). **Anuluj** zostawia poprzednią pozycję
+
+Mapa zaczyna od najlepszego miejsca, jakie znamy:
+
+| Kolejność | Skąd |
+|---|---|
+| 1 | pozycja wybrana przed chwilą (GPS albo wcześniejsze wskazanie): można ją poprawić o kilka metrów |
+| 2 | obecna pozycja przenoszonego czujnika |
+| 3 | środek czujników na mapie, czyli leśnictwa leśniczego |
+| 4 | cała Polska, gdy w leśnictwie nie ma jeszcze żadnej pinezki |
+
+- przy wskazanym miejscu nie ma ostrzeżenia o dokładności, bo leśniczy sam widzi, gdzie stawia krzyżyk
+- mapa potrzebuje internetu (kafelki OpenStreetMap). Bez internetu zostaje GPS
+- backend dostaje to samo co z GPS-u (`lat`, `lon`), nie wie, skąd pochodzi pozycja
 
 ## Gdy nie ma pozycji
 
@@ -52,8 +74,10 @@ Przeniesienie to ten sam endpoint: ponowny montaż czujnika, który ma już loka
 ## Technicznie
 
 - `src/lib/geolocation.ts`: `getPosition()` opakowuje `navigator.geolocation`. Prosi o prawdziwy GPS (`enableHighAccuracy`), zawsze o świeżą pozycję, czeka do 20 s. Błędy zwraca jako kody, a teksty są w `mount.errors.*` (pl/en)
-- `src/components/MountSensorForm.tsx`: formularz, `MapPage` otwiera go w panelu bocznym. Z `moving` dostaje jeden czujnik, pokazuje jego obecną pozycję i ma przycisk „Zapisz nową pozycję”
+- `src/components/MountSensorForm.tsx`: formularz, `MapPage` otwiera go w panelu bocznym. Z `moving` dostaje jeden czujnik, pokazuje jego obecną pozycję i ma przycisk „Zapisz nową pozycję”. Z `near` dostaje środek leśnictwa, od którego startuje mapa do wskazania
+- `src/components/PickLocationMap.tsx`: mała mapa z krzyżykiem; **Tu** oddaje środek mapy
+- `src/lib/map-tiles.ts`: kafelki OpenStreetMap i widok Polski, wspólne dla obu map
 - `src/components/SensorMap.tsx`: przycisk **Przenieś czujnik** w dymku jest tylko wtedy, gdy strona poda `onMove`. `MapPage` podaje go tylko leśniczemu
 
 ## Dalej
-- wybór miejsca palcem na mapie, gdy GPS jest słaby
+- montaż i przeniesienie bez internetu: zapis w kolejce i wysłanie, gdy wróci zasięg

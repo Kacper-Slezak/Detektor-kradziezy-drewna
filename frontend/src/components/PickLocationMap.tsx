@@ -1,0 +1,68 @@
+// Small map in the mount panel for when GPS is weak: the forester moves the map until the
+// stack is under the cross in the middle and takes that place. Works with a finger, a mouse
+// and the arrow keys (Leaflet moves a focused map with them).
+
+import 'leaflet/dist/leaflet.css'
+
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { Map as LeafletMap } from 'leaflet'
+import { MapContainer, TileLayer } from 'react-leaflet'
+import { Crosshair } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { POLAND_CENTER, POLAND_ZOOM, TILE_ATTRIBUTION, TILE_URL } from '@/lib/map-tiles'
+
+// close enough to tell one stack from another
+const PICK_ZOOM = 17
+
+// big enough to hit with a thumb in the forest
+const BIG = 'h-12 text-base [&_svg]:size-5!'
+
+interface PickLocationMapProps {
+  // where the map starts: the sensor's place, the last GPS fix or its range; null = all of Poland
+  start: { lat: number; lon: number } | null
+  onPick: (place: { lat: number; lon: number }) => void
+  onCancel: () => void
+}
+
+export function PickLocationMap({ start, onPick, onCancel }: PickLocationMapProps) {
+  const { t } = useTranslation()
+  const [map, setMap] = useState<LeafletMap | null>(null)
+
+  function pick() {
+    if (!map) return
+    const { lat, lng } = map.getCenter()
+    onPick({ lat, lon: lng })
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-muted-foreground">{t('mount.pickHint')}</p>
+      <div className="relative h-64 overflow-hidden rounded-lg ring-1 ring-foreground/10">
+        <MapContainer
+          ref={setMap}
+          className="z-0 h-full w-full"
+          center={start ? [start.lat, start.lon] : POLAND_CENTER}
+          zoom={start ? PICK_ZOOM : POLAND_ZOOM}
+          aria-label={t('mount.pickMap')}
+        >
+          <TileLayer attribution={TILE_ATTRIBUTION} url={TILE_URL} />
+        </MapContainer>
+        {/* the place that gets saved: always the middle of the map */}
+        <Crosshair
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 left-1/2 z-10 size-10 -translate-x-1/2 -translate-y-1/2 text-red-600 drop-shadow-[0_0_2px_white]"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="outline" className={BIG} onClick={onCancel}>
+          {t('mount.pickCancel')}
+        </Button>
+        <Button type="button" className={BIG} disabled={!map} onClick={pick}>
+          {t('mount.pickHere')}
+        </Button>
+      </div>
+    </div>
+  )
+}

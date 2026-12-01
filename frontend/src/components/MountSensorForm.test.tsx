@@ -39,9 +39,9 @@ const mounted: Sensor = {
   state: 'ok',
 }
 
-function renderForm(sensors: Sensor[] = [unmounted], moving = false) {
+function renderForm(sensors: Sensor[] = [unmounted], moving = false, near: { lat: number; lon: number } | null = null) {
   const onMounted = vi.fn()
-  render(<MountSensorForm sensors={sensors} onMounted={onMounted} moving={moving} />)
+  render(<MountSensorForm sensors={sensors} onMounted={onMounted} moving={moving} near={near} />)
   return { user: userEvent.setup(), onMounted }
 }
 
@@ -143,5 +143,62 @@ describe('MountSensorForm', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Czujnik jest w innym leśnictwie')
     expect(onMounted).not.toHaveBeenCalled()
+  })
+
+  describe('pointing on the map', () => {
+    it('mounts with a place pointed on the map instead of GPS', async () => {
+      const { user, onMounted } = renderForm([unmounted], false, { lat: 50.062, lon: 19.952 })
+      await user.type(screen.getByLabelText('Nazwa'), 'Skład przy brzozach')
+
+      await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
+      // while pointing, the place is not chosen yet
+      expect(screen.getByRole('button', { name: 'Zapisz' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Tu' }))
+
+      // the map started in the middle of the range, so that is the place
+      expect(screen.getByText('50.06200, 19.95200 · wskazane na mapie')).toBeInTheDocument()
+      expect(screen.queryByText(/Słaba dokładność/)).not.toBeInTheDocument()
+      expect(getPosition).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Zapisz' }))
+      await vi.waitFor(() => expect(onMounted).toHaveBeenCalledOnce())
+      expect(onMounted.mock.calls[0][0]).toMatchObject({ lat: 50.062, lon: 19.952 })
+    })
+
+    it('starts the map where the moved sensor stands now', async () => {
+      const { user, onMounted } = renderForm([mounted], true, { lat: 50.062, lon: 19.952 })
+
+      await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
+      await user.click(screen.getByRole('button', { name: 'Tu' }))
+      expect(screen.getByText('50.05980, 19.96050 · wskazane na mapie')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Zapisz nową pozycję' }))
+      await vi.waitFor(() => expect(onMounted).toHaveBeenCalledOnce())
+    })
+
+    it('starts the map at the GPS fix, to correct it by a few metres', async () => {
+      const { user } = renderForm()
+
+      await user.click(screen.getByRole('button', { name: 'Pobierz pozycję' }))
+      await screen.findByText('50.06123, 19.95123 · ±8 m')
+      await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
+      await user.click(screen.getByRole('button', { name: 'Tu' }))
+
+      expect(screen.getByText('50.06123, 19.95123 · wskazane na mapie')).toBeInTheDocument()
+      // the GPS button asks again from the start, not "again"
+      expect(screen.getByRole('button', { name: 'Pobierz pozycję' })).toBeInTheDocument()
+    })
+
+    it('keeps the place it had when the forester cancels', async () => {
+      const { user } = renderForm()
+      await user.click(screen.getByRole('button', { name: 'Pobierz pozycję' }))
+      await screen.findByText('50.06123, 19.95123 · ±8 m')
+
+      await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
+      await user.click(screen.getByRole('button', { name: 'Anuluj' }))
+
+      expect(screen.getByText('50.06123, 19.95123 · ±8 m')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Wskaż na mapie' })).toBeInTheDocument()
+    })
   })
 })
