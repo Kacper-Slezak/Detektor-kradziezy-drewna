@@ -190,7 +190,27 @@
       "alarm": "Alarm",
       "silent": "No contact",
       "inactive": "Turned off",
-      "unmounted": "Not mounted"
+      "unmounted": "Not mounted",
+      "archived": "Archived"
+    },
+    "archived": "Sensor {{id}} archived. It is in the Archive tab.",
+    "views": {
+      "label": "List view",
+      "current": "Sensors",
+      "archive": "Archive"
+    },
+    "archive": {
+      "section": "Archiving the sensor",
+      "open": "Archive sensor",
+      "hint": "For good, no way back: the sensor leaves the map, its frames are rejected, alarms and releases stay in the history.",
+      "question": "Archive sensor {{id}}?",
+      "cannotUndo": "This cannot be undone.",
+      "reason": "Reason",
+      "reasonPlaceholder": "e.g. board destroyed, pile hauled away",
+      "reasonRequired": "Give a reason for archiving.",
+      "cancel": "Cancel",
+      "confirm": "Archive",
+      "archiving": "Archiving…"
     }
   },
   "map": {

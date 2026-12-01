@@ -52,7 +52,7 @@ export interface UserChanges {
 
 // Types from section 2. Czujniki (mapa)
 
-export type SensorState = 'ok' | 'muted' | 'alarm' | 'silent' | 'inactive'
+export type SensorState = 'ok' | 'muted' | 'alarm' | 'silent' | 'inactive' | 'archived'
 
 export interface Sensor {
   id: string
@@ -66,6 +66,10 @@ export interface Sensor {
   last_seen: string | null
   muted_until: string | null
   open_alarm_id: number | null
+  // set once the admin archives the sensor (withdrawn for good, no way back); the mock may omit them
+  archived_at?: string | null
+  archived_by?: string | null
+  archive_reason?: string | null
 }
 
 // Filters of GET /sensors (all optional)
@@ -74,6 +78,8 @@ export interface SensorFilters {
   range_id?: number
   // only sensors without a location, for the list when mounting
   unmounted?: boolean
+  // only archived sensors; without it the backend leaves them out
+  archived?: boolean
 }
 
 // Sensor registration by the admin: not in api.md yet, agreed with backend

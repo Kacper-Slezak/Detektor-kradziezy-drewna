@@ -250,7 +250,7 @@ async def check_silent_and_ended(now: datetime | None = None) -> None:
                 release.end_notified = True
                 fresh = now - as_utc(release.ends_at) <= timedelta(seconds=PUSH_TTL_S)
                 # stare (backend nie działał) albo zaraz po nim następne wydanie: tylko odhaczamy
-                if fresh and states[sensor.id].state not in ("inactive", "muted"):
+                if fresh and states[sensor.id].state not in ("inactive", "muted", "archived"):
                     to_send.append((release, sensor))
             await session.commit()
 
