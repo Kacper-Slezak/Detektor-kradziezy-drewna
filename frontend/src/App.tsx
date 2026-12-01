@@ -9,6 +9,7 @@ import { AdminLayout, type AdminSection } from '@/components/AdminLayout'
 import { InstallButton } from '@/components/InstallButton'
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
 import { ThemeSwitcher } from '@/components/ThemeSwitcher'
+import { clearOffline, isOffline, savedUser, saveUser } from '@/lib/offline'
 import { disablePush } from '@/lib/push'
 import { resetRoute } from '@/lib/route'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
@@ -42,8 +43,13 @@ function App() {
         // 401: token expired or invalid; other errors (e.g. no network) keep the token
         if (err instanceof ApiError && err.status === 401) {
           setToken(null)
+          clearOffline()
           // signed out without the logout button: this phone should stop getting that user's alarms too
           void disablePush(null)
+        } else if (isOffline(err)) {
+          // in the forest: the same user as last time, from the phone, instead of the login page
+          const saved = savedUser()
+          if (saved && !cancelled) setUser(saved)
         }
       })
       .finally(() => {
@@ -53,6 +59,11 @@ function App() {
       cancelled = true
     }
   }, [])
+
+  // the signed-in user, kept on the phone for opening the app without the internet
+  useEffect(() => {
+    if (user) saveUser(user)
+  }, [user])
 
   function handleLoggedIn(loggedIn: User) {
     setPasswordChanged(false)
@@ -65,6 +76,7 @@ function App() {
     // so it gets it before it is cleared; it is not awaited, logging out stays instant
     void disablePush(getToken())
     setToken(null)
+    clearOffline()
     setUser(null)
     setChangingPassword(false)
   }
