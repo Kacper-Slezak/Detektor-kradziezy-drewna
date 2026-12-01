@@ -256,6 +256,44 @@ describe('SensorsPage', () => {
     expect(within(form).getByRole('button', { name: 'Usuń czujnik' })).toBeInTheDocument()
   })
 
+  it('archives a sensor with a reason and moves it to the archive', async () => {
+    const user = await renderAsAdmin()
+
+    await user.click(screen.getByRole('button', { name: 'Edytuj czujnik 70B3D57ED0052345' }))
+    const form = await screen.findByRole('dialog', { name: 'Edycja czujnika' })
+    await user.click(within(form).getByRole('button', { name: 'Zarchiwizuj czujnik' }))
+    // no reason: asked for one, nothing sent
+    await user.click(within(form).getByRole('button', { name: 'Zarchiwizuj' }))
+    expect(within(form).getByRole('alert')).toHaveTextContent('Podaj powód archiwizacji.')
+
+    await user.type(within(form).getByLabelText('Powód'), 'Płytka zniszczona')
+    await user.click(within(form).getByRole('button', { name: 'Zarchiwizuj' }))
+
+    expect(await screen.findByText(/Zarchiwizowano czujnik 70B3D57ED0052345/)).toBeInTheDocument()
+    expect(screen.queryByRole('row', { name: /70B3D57ED0052345/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Archiwum' }))
+    const archived = await screen.findByRole('row', { name: /70B3D57ED0052345/ })
+    expect(within(archived).getByText('Zarchiwizowany')).toBeInTheDocument()
+    expect(within(archived).getByText(/Płytka zniszczona/)).toBeInTheDocument()
+    // read-only: no way back
+    expect(within(archived).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('does not archive a sensor with an unanswered alarm', async () => {
+    const user = await renderAsAdmin()
+
+    await user.click(screen.getByRole('button', { name: 'Edytuj czujnik 70B3D57ED0051234' }))
+    const form = await screen.findByRole('dialog', { name: 'Edycja czujnika' })
+    await user.click(within(form).getByRole('button', { name: 'Zarchiwizuj czujnik' }))
+    await user.type(within(form).getByLabelText('Powód'), 'Test')
+    await user.click(within(form).getByRole('button', { name: 'Zarchiwizuj' }))
+
+    expect(await within(form).findByRole('alert')).toHaveTextContent('alarm bez odpowiedzi')
+    // the panel stays open, so the admin can cancel
+    expect(within(form).getByRole('button', { name: 'Anuluj' })).toBeEnabled()
+  })
+
   it('shows an error when the user is not an admin', async () => {
     setToken('mock-3')
     render(<SensorsPage />)

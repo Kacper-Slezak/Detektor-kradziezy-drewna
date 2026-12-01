@@ -190,7 +190,27 @@
       "alarm": "Alarm",
       "silent": "Bez kontaktu",
       "inactive": "Wyłączony",
-      "unmounted": "Niezamontowany"
+      "unmounted": "Niezamontowany",
+      "archived": "Zarchiwizowany"
+    },
+    "archived": "Zarchiwizowano czujnik {{id}}. Jest w zakładce Archiwum.",
+    "views": {
+      "label": "Widok listy",
+      "current": "Czujniki",
+      "archive": "Archiwum"
+    },
+    "archive": {
+      "section": "Archiwizacja czujnika",
+      "open": "Zarchiwizuj czujnik",
+      "hint": "Na stałe, bez powrotu: czujnik znika z mapy, jego ramki są odrzucane, a alarmy i wydania zostają w historii.",
+      "question": "Zarchiwizować czujnik {{id}}?",
+      "cannotUndo": "Tego nie da się cofnąć.",
+      "reason": "Powód",
+      "reasonPlaceholder": "np. płytka zniszczona, stos wywieziony",
+      "reasonRequired": "Podaj powód archiwizacji.",
+      "cancel": "Anuluj",
+      "confirm": "Zarchiwizuj",
+      "archiving": "Archiwizowanie…"
     }
   },
   "map": {

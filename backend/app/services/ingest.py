@@ -31,6 +31,10 @@ class UnknownSensorError(Exception):
     pass
 
 
+class ArchivedSensorError(Exception):
+    """Ramka od czujnika wycofanego na stałe: nie zapisujemy jej (płytka nie powinna nadawać)."""
+
+
 @dataclass
 class IngestResult:
     status: str  # "stored" albo "duplicate"
@@ -188,6 +192,8 @@ async def ingest(
     sensor = await session.get(Sensor, device)
     if sensor is None:
         raise UnknownSensorError(device)
+    if sensor.archived_at is not None:
+        raise ArchivedSensorError(device)
 
     header = frame.header
     if header.version >= SESSION_VERSION:

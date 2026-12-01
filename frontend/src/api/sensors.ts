@@ -2,7 +2,14 @@
 // POST /sensors (admin) and range_id in PATCH are not in api.md yet either
 
 import { USE_MOCK, apiFetch, getToken } from './client'
-import { mockCreateSensor, mockDeleteSensor, mockListSensors, mockMountSensor, mockUpdateSensor } from './mock'
+import {
+  mockArchiveSensor,
+  mockCreateSensor,
+  mockDeleteSensor,
+  mockListSensors,
+  mockMountSensor,
+  mockUpdateSensor,
+} from './mock'
 import type { NewSensor, Sensor, SensorChanges, SensorFilters, SensorMount } from './types'
 
 // A forester gets the sensors of their own range, a district manager and the admin get everything
@@ -12,6 +19,7 @@ export function listSensors(filters: SensorFilters = {}): Promise<Sensor[]> {
   if (filters.state) params.set('state', filters.state)
   if (filters.range_id !== undefined) params.set('range_id', String(filters.range_id))
   if (filters.unmounted) params.set('unmounted', 'true')
+  if (filters.archived) params.set('archived', 'true')
   const query = params.toString()
   return apiFetch<Sensor[]>(query ? `/sensors?${query}` : '/sensors')
 }
@@ -37,6 +45,17 @@ export function updateSensor(id: string, changes: SensorChanges): Promise<Sensor
 export function deleteSensor(id: string): Promise<void> {
   if (USE_MOCK) return mockDeleteSensor(getToken(), id)
   return apiFetch<void>(`/sensors/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+// Admin only: withdraws the sensor for good (destroyed, lost, pile gone). There is no way back:
+// it leaves the map and the default list, its frames are rejected, alarms and releases stay.
+// 409 when it has an unanswered alarm or is archived already
+export function archiveSensor(id: string, reason: string): Promise<Sensor> {
+  if (USE_MOCK) return mockArchiveSensor(getToken(), id, reason)
+  return apiFetch<Sensor>(`/sensors/${encodeURIComponent(id)}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
 }
 
 // The forester mounts a sensor of their range; after this it is active and has a pin on the map

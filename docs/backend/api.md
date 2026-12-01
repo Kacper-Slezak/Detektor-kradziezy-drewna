@@ -32,6 +32,7 @@ Wylicza go backend przy każdym odczycie (nie jest zapisany w bazie), a frontend
 
 | wartość | kiedy |
 |---|---|
+| `archived` | czujnik zarchiwizowany (wycofany na stałe, tylko historia) |
 | `inactive` | czujnik wyłączony w apce albo jeszcze niezamontowany (brak lokalizacji) |
 | `alarm` | jest otwarty alarm (bez odpowiedzi leśniczego), także gdy potem zaczęło się wydanie |
 | `muted` | trwa wydanie drewna, alarmy wyłączone do `muted_until` |
@@ -137,9 +138,9 @@ Kto co może:
 
 ### `GET /api/v1/sensors`
 
-Jedna lista dla mapy i dla tabeli w panelu admina. Parametry (opcjonalne): `?state=alarm&range_id=1&unmounted=true`
+Jedna lista dla mapy i dla tabeli w panelu admina. Parametry (opcjonalne): `?state=alarm&range_id=1&unmounted=true&archived=true`
 
-Leśniczy dostaje tylko swoje leśnictwo (leśniczy bez leśnictwa dostaje pustą listę), a nadleśniczy i admin wszystko. `unmounted=true` zwraca czujniki bez lokalizacji (do listy przy montażu). Nieznany `state` → `422`.
+Leśniczy dostaje tylko swoje leśnictwo (leśniczy bez leśnictwa dostaje pustą listę), a nadleśniczy i admin wszystko. `unmounted=true` zwraca czujniki bez lokalizacji (do listy przy montażu). Zarchiwizowanych domyślnie na liście nie ma, `archived=true` zwraca tylko je. Każdy czujnik ma też pola `archived_at`, `archived_by` i `archive_reason` (`null`, dopóki nie jest zarchiwizowany). Nieznany `state` → `422`.
  
 ```json
 // 200
@@ -241,8 +242,9 @@ Odpowiedź `200`: czujnik jak w `GET /api/v1/sensors/{id}` (bez ostatnich alarm�
 
 Tylko admin. Trwale usuwa czujnik, który **nie ma historii**: literówka w DevEUI przy rejestracji, czujnik testowy. Odpowiedź `204`.
 
-- czujnik z alarmami albo wydaniami → `409` z liczbami (`"Czujnik ma historię (alarmy: 4, wydania: 2), więc nie można go usunąć. Wyłącz go zamiast tego (PATCH active=false)."`): alarmy i wydania to ewidencja (raporty nadleśniczego, spory z przewoźnikiem), więc ich nie kasujemy
+- czujnik z alarmami albo wydaniami → `409` z liczbami (`"Czujnik ma historię (alarmy: 4, wydania: 2), więc nie można go usunąć. Zarchiwizuj go zamiast tego (POST /sensors/{id}/archive)."`): alarmy i wydania to ewidencja (raporty nadleśniczego, spory z przewoźnikiem), więc ich nie kasujemy
 - **wyłączenie** (`PATCH active=false`) niczego nie usuwa: historia zostaje, a czujnik dalej jest na liście i w raportach; wyłączyć można każdy czujnik
+- **archiwizacja** (`POST /sensors/{id}/archive`) to wycofanie na stałe: historia zostaje, ale czujnik znika z mapy i list
 - razem z czujnikiem znikają jego surowe ramki (`messages`), które i tak wygasają po 90 dniach
 - brak czujnika → `404`, inna rola niż admin → `403`; ID można podać tak jak przy rejestracji (z `:`, małymi literami)
 
@@ -270,6 +272,24 @@ Odpowiedź `200`: zaktualizowany czujnik. Wyłączony czujnik dalej wysyła hear
 - leśniczy zmienia `range_id`, cudzy czujnik albo zapytanie od nadleśniczego → `403`
 - nie ma takiego leśnictwa → `400`
 - `"range_id": null`, `"active": null` albo pusta nazwa → `422` (leśnictwa nie da się odpiąć)
+- czujnik zarchiwizowany → `409` (tak samo `PUT /mount` i `POST /releases`)
+
+### `POST /api/v1/sensors/{id}/archive`
+
+Tylko admin. Wycofuje czujnik **na stałe, bez powrotu**: płytka zniszczona albo zgubiona, miejsce składowania zlikwidowane. Wyłączenie (`PATCH active=false`) to chwilowa pauza, a archiwizacja kończy życie czujnika w systemie.
+
+```json
+{ "reason": "Płytka zniszczona przy zrywce" }
+```
+
+Odpowiedź `200`: czujnik z `state: "archived"`, `active: false` i wypełnionymi `archived_at`, `archived_by` (login admina) i `archive_reason`. Potem:
+
+- znika z `GET /sensors` (jest tylko w `?archived=true`), z mapy i z liczników stanu w raportach; jego alarmy i wydania zostają w historii i raportach, a `GET /sensors/{id}` dalej działa
+- ramki od niego `/ingest` odrzuca z `410` i ostrzeżeniem w logach (niczego nie zapisuje, `last_seen` stoi)
+- nie da się go edytować, zamontować ani wydać drewna (`409`), a ponowne `POST /sensors` z tym samym DevEUI też daje `409`
+- nie ma endpointu przywracania
+
+Błędy: otwarty alarm bez odpowiedzi → `409` (najpierw trzeba go obsłużyć), już zarchiwizowany → `409`, pusty powód → `422`, brak czujnika → `404`, inna rola niż admin → `403`.
 
 ### `POST /api/v1/sensors/{id}/reset-boot`
 

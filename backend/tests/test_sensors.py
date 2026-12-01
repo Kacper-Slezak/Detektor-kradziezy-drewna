@@ -198,6 +198,7 @@ async def test_ksztalt_odpowiedzi(client, forester, ranges):
     assert set(sensor) == {
         "id", "name", "lat", "lon", "range_id", "active", "state",
         "battery_pct", "last_seen", "muted_until", "open_alarm_id",
+        "archived_at", "archived_by", "archive_reason",
     }  # fmt: skip
     assert sensor["range_id"] == ranges[0]
     assert sensor["battery_pct"] == 80

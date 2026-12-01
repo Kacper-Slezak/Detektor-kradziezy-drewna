@@ -6,11 +6,16 @@ Kto co widzi:
 
 Kto co zmienia:
 - admin: rejestruje czujniki, zmienia nazwę, leśnictwo, włącza/wyłącza, montuje (poprawki),
+  archiwizuje (wycofanie na stałe, bez powrotu),
 - leśniczy: montuje, zmienia nazwę i włącza/wyłącza czujniki swojego leśnictwa,
 - nadleśniczy: tylko odczyt.
+
+Zarchiwizowany czujnik jest tylko do odczytu: nie znika (alarmy i wydania to ewidencja),
+ale nie wraca na mapę, nie da się go edytować, zamontować ani włączyć.
 """
 
 import logging
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -24,6 +29,7 @@ from app.models import Alarm, Message, Range, Release, Sensor, User
 from app.schemas import (
     AlarmBrief,
     ReleaseBrief,
+    SensorArchive,
     SensorCreate,
     SensorDetailOut,
     SensorMount,
@@ -59,6 +65,14 @@ async def _get_sensor(session: AsyncSession, sensor_id: str, user: User) -> Sens
     return sensor
 
 
+def _check_not_archived(sensor: Sensor) -> None:
+    if sensor.archived_at is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Czujnik {sensor.id} jest zarchiwizowany i nie można go zmieniać",
+        )
+
+
 async def _check_range(session: AsyncSession, range_id: int) -> None:
     if await session.get(Range, range_id) is None:
         raise HTTPException(
@@ -79,6 +93,9 @@ def _to_out(sensor: Sensor, st: SensorStatus) -> SensorOut:
         last_seen=as_utc(sensor.last_seen),
         muted_until=st.muted_until,
         open_alarm_id=st.open_alarm_id,
+        archived_at=as_utc(sensor.archived_at),
+        archived_by=sensor.archived_by,
+        archive_reason=sensor.archive_reason,
     )
 
 
@@ -98,8 +115,15 @@ async def list_sensors(
     unmounted: Annotated[
         bool, Query(description="Tylko czujniki bez lokalizacji (do montażu)")
     ] = False,
+    archived: Annotated[
+        bool,
+        Query(description="Tylko zarchiwizowane; domyślnie lista ich nie zawiera"),
+    ] = False,
 ) -> list[SensorOut]:
     query = _scoped(select(Sensor), user).order_by(Sensor.range_id, Sensor.id)
+    query = query.where(
+        Sensor.archived_at.is_not(None) if archived else Sensor.archived_at.is_(None)
+    )
     if range_id is not None:
         query = query.where(Sensor.range_id == range_id)
     if unmounted:
@@ -176,10 +200,14 @@ async def get_sensor(
 async def create_sensor(
     body: SensorCreate, admin: AdminUser, session: Session
 ) -> SensorOut:
-    if await session.get(Sensor, body.id) is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, f"Czujnik {body.id} jest już dodany"
+    existing = await session.get(Sensor, body.id)
+    if existing is not None:
+        detail = (
+            f"Czujnik {body.id} jest zarchiwizowany; archiwizacja jest nieodwracalna"
+            if existing.archived_at is not None
+            else f"Czujnik {body.id} jest już dodany"
         )
+        raise HTTPException(status.HTTP_409_CONFLICT, detail)
     await _check_range(session, body.range_id)
 
     # nieaktywny i bez lokalizacji, aż leśniczy go zamontuje (PUT /sensors/{id}/mount)
@@ -208,12 +236,14 @@ async def create_sensor(
         400: {"description": "Nie ma leśnictwa"},
         403: {"description": "Brak uprawnień albo czujnik z innego leśnictwa"},
         404: {"description": "Brak czujnika"},
+        409: {"description": "Czujnik zarchiwizowany"},
     },
 )
 async def update_sensor(
     sensor_id: str, body: SensorPatch, user: SensorEditor, session: Session
 ) -> SensorOut:
     sensor = await _get_sensor(session, sensor_id, user)
+    _check_not_archived(sensor)
     changes = body.model_dump(exclude_unset=True)
 
     if "range_id" in changes:
@@ -243,7 +273,7 @@ async def delete_sensor(sensor_id: str, admin: AdminUser, session: Session) -> R
     """Trwale usuwa czujnik, który nie ma historii (literówka w DevEUI, test).
 
     Alarmy i wydania to ewidencja (raporty, spory z przewoźnikiem), więc czujnika, który je ma,
-    nie usuwamy: trzeba go wyłączyć (`PATCH active=false`). Surowe ramki (`messages`) są kasowane
+    nie usuwamy: trzeba go zarchiwizować (`POST /sensors/{id}/archive`). Surowe ramki (`messages`) są kasowane
     razem z czujnikiem, bo i tak wygasają po 90 dniach.
     """
     sensor = await session.get(Sensor, normalize_sensor_id(sensor_id))
@@ -261,7 +291,7 @@ async def delete_sensor(sensor_id: str, admin: AdminUser, session: Session) -> R
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"Czujnik ma historię (alarmy: {alarms}, wydania: {releases}), więc nie można go "
-            "usunąć. Wyłącz go zamiast tego (PATCH active=false).",
+            "usunąć. Zarchiwizuj go zamiast tego (POST /sensors/{id}/archive).",
         )
     try:
         await session.execute(delete(Message).where(Message.sensor_id == sensor.id))
@@ -286,6 +316,7 @@ async def delete_sensor(sensor_id: str, admin: AdminUser, session: Session) -> R
     responses={
         403: {"description": "Nadleśniczy albo czujnik z innego leśnictwa"},
         404: {"description": "Brak czujnika"},
+        409: {"description": "Czujnik zarchiwizowany"},
     },
 )
 async def mount_sensor(
@@ -296,6 +327,7 @@ async def mount_sensor(
     Ponowny montaż (przeniesienie czujnika) nadpisuje nazwę i lokalizację.
     """
     sensor = await _get_sensor(session, sensor_id, user)
+    _check_not_archived(sensor)
     remount = sensor.lat is not None and sensor.lon is not None
     sensor.name = body.name
     sensor.lat = body.lat
@@ -310,6 +342,60 @@ async def mount_sensor(
         sensor.name,
         sensor.lat,
         sensor.lon,
+    )
+    return await _one_out(session, sensor)
+
+
+@router.post(
+    "/{sensor_id}/archive",
+    response_model=SensorOut,
+    responses={
+        403: {"description": "Tylko admin"},
+        404: {"description": "Brak czujnika"},
+        409: {"description": "Już zarchiwizowany albo ma alarm bez odpowiedzi"},
+    },
+)
+async def archive_sensor(
+    sensor_id: str, body: SensorArchive, admin: AdminUser, session: Session
+) -> SensorOut:
+    """Wycofuje czujnik na stałe (zniszczony, zgubiony, miejsce zlikwidowane). Bez powrotu.
+
+    Inaczej niż wyłączenie (`PATCH active=false`, chwilowa pauza): czujnik znika z mapy
+    i domyślnej listy, jego ramki są odrzucane (`410`), a alarmy i wydania zostają.
+    Alarm bez odpowiedzi trzeba najpierw obsłużyć, żeby nie zginął razem z pinezką.
+    """
+    sensor = await session.get(
+        Sensor, normalize_sensor_id(sensor_id), with_for_update=True
+    )
+    if sensor is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"Czujnik o id {sensor_id} nie istnieje"
+        )
+    if sensor.archived_at is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Czujnik {sensor.id} jest już zarchiwizowany"
+        )
+    open_alarm = await session.scalar(
+        select(Alarm.id)
+        .where(Alarm.sensor_id == sensor.id, Alarm.status == "new")
+        .limit(1)
+    )
+    if open_alarm is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Czujnik ma alarm bez odpowiedzi (id {open_alarm}); najpierw go obsłuż",
+        )
+    sensor.archived_at = datetime.now(UTC)
+    sensor.archived_by = admin.login
+    sensor.archive_reason = body.reason
+    sensor.active = False
+    await session.commit()
+    log.info(
+        "%s zarchiwizował czujnik %s (%s): %s",
+        admin.login,
+        sensor.id,
+        sensor.name or "bez nazwy",
+        body.reason,
     )
     return await _one_out(session, sensor)
 

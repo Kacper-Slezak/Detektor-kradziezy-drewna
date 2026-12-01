@@ -115,7 +115,7 @@ class TempPasswordOut(BaseModel):
 
 # --- Czujniki ---
 
-SensorState = Literal["ok", "muted", "alarm", "silent", "inactive"]
+SensorState = Literal["ok", "muted", "alarm", "silent", "inactive", "archived"]
 
 # ID czujnika = DevEUI: 16 znaków szesnastkowych. Na naklejkach bywa ze spacjami, myślnikami
 # albo dwukropkami, więc je usuwamy i zamieniamy na wielkie litery.
@@ -140,6 +140,9 @@ class SensorOut(BaseModel):
     last_seen: datetime | None
     muted_until: datetime | None
     open_alarm_id: int | None
+    archived_at: datetime | None = None
+    archived_by: str | None = None
+    archive_reason: str | None = None
 
 
 class AlarmBrief(BaseModel):
@@ -194,6 +197,20 @@ class SensorPatch(BaseModel):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"Pole {field} nie może być null")
         return self
+
+
+class SensorArchive(BaseModel):
+    """Wycofanie czujnika na stałe (zniszczony, zgubiony, miejsce zlikwidowane)."""
+
+    reason: str = Field(min_length=1, max_length=500, examples=["Płytka zniszczona przy zrywce"])
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Powód nie może być pusty")
+        return v
 
 
 class SensorMount(BaseModel):
