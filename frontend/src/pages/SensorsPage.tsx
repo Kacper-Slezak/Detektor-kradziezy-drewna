@@ -33,6 +33,8 @@ export function SensorsPage() {
   // archived sensors are a separate, read-only list, loaded on the first visit
   const [view, setView] = useState<'current' | 'archive'>('current')
   const [archived, setArchived] = useState<Sensor[] | null>(null)
+  // own error, so a failed archive load does not hide the main table
+  const [archiveError, setArchiveError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -60,7 +62,7 @@ export function SensorsPage() {
         if (!cancelled) setArchived(loaded)
       })
       .catch((err) => {
-        if (!cancelled) setLoadError(err instanceof ApiError ? err.message : t('errors.network'))
+        if (!cancelled) setArchiveError(err instanceof ApiError ? err.message : t('errors.network'))
       })
     return () => {
       cancelled = true
@@ -114,6 +116,7 @@ export function SensorsPage() {
 
   const query = search.trim().toLowerCase()
   const rows = view === 'current' ? sensors : archived
+  const rowsError = view === 'current' ? loadError : archiveError
   const shown = (rows ?? []).filter(
     (s) => !query || s.id.toLowerCase().includes(query) || s.name?.toLowerCase().includes(query),
   )
@@ -151,7 +154,11 @@ export function SensorsPage() {
             variant={view === v ? 'secondary' : 'ghost'}
             size="sm"
             aria-pressed={view === v}
-            onClick={() => setView(v)}
+            onClick={() => {
+              // switching views retries a failed archive load
+              setArchiveError(null)
+              setView(v)
+            }}
           >
             {t(`sensors.views.${v}`)}
           </Button>
@@ -182,9 +189,9 @@ export function SensorsPage() {
           />
         </div>
 
-        {loadError ? (
+        {rowsError ? (
           <p role="alert" className="p-4 text-sm text-destructive">
-            {loadError}
+            {rowsError}
           </p>
         ) : rows === null ? (
           <p role="status" className="p-4 text-muted-foreground">

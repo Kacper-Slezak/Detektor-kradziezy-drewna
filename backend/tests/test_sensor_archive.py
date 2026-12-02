@@ -144,3 +144,22 @@ async def test_historia_zostaje(client, admin_headers, session_maker):
     r = await client.get(f"/api/v1/sensors/{SENSOR_ID}", headers=admin_headers)
     assert len(r.json()["recent_alarms"]) == 1
     assert len(r.json()["recent_releases"]) == 1
+
+
+async def test_archiwizacja_konczy_trwajace_wydanie(client, admin_headers, session_maker):
+    now = datetime.now(UTC)
+    await add(
+        session_maker,
+        Release(sensor_id=SENSOR_ID, starts_at=now - timedelta(hours=1), ends_at=now + timedelta(hours=3)),
+    )
+    await archive(client, admin_headers)
+    async with session_maker() as s:
+        release = (await s.scalars(select(Release))).one()
+        assert release.ends_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+        assert release.end_notified is True
+
+
+async def test_filtr_stanu_archived_zwraca_zarchiwizowane(client, admin_headers):
+    await archive(client, admin_headers)
+    r = await client.get("/api/v1/sensors?state=archived", headers=admin_headers)
+    assert [s["id"] for s in r.json()] == [SENSOR_ID]

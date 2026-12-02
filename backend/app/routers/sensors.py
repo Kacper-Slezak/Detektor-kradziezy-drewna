@@ -120,6 +120,8 @@ async def list_sensors(
         Query(description="Tylko zarchiwizowane; domyślnie lista ich nie zawiera"),
     ] = False,
 ) -> list[SensorOut]:
+    if state == "archived":  # stan archived mają tylko zarchiwizowane
+        archived = True
     query = _scoped(select(Sensor), user).order_by(Sensor.range_id, Sensor.id)
     query = query.where(
         Sensor.archived_at.is_not(None) if archived else Sensor.archived_at.is_(None)
@@ -385,7 +387,15 @@ async def archive_sensor(
             status.HTTP_409_CONFLICT,
             f"Czujnik ma alarm bez odpowiedzi (id {open_alarm}); najpierw go obsłuż",
         )
-    sensor.archived_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    # trwające wydanie kończymy teraz; push o końcu nie pójdzie (end_notified)
+    ongoing = await session.scalars(
+        select(Release).where(Release.sensor_id == sensor.id, Release.ends_at > now)
+    )
+    for release in ongoing:
+        release.ends_at = max(now, as_utc(release.starts_at))
+        release.end_notified = True
+    sensor.archived_at = now
     sensor.archived_by = admin.login
     sensor.archive_reason = body.reason
     sensor.active = False

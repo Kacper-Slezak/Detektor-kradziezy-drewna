@@ -189,7 +189,9 @@ async def ingest(
 ) -> IngestResult:
     frame = decode_hex(payload_hex)  # FrameError leci wyżej -> 422
 
-    sensor = await session.get(Sensor, device)
+    # FOR UPDATE: równoległa archiwizacja albo druga ramka tego czujnika czeka na nas,
+    # więc nie zapiszemy ramki ani alarmu ze starym `archived_at` (SQLite w testach ignoruje)
+    sensor = await session.get(Sensor, device, with_for_update=True)
     if sensor is None:
         raise UnknownSensorError(device)
     if sensor.archived_at is not None:

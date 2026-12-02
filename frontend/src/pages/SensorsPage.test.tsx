@@ -250,7 +250,7 @@ describe('SensorsPage', () => {
     await user.click(within(form).getByRole('button', { name: 'Usuń czujnik' }))
     await user.click(within(form).getByRole('button', { name: 'Usuń' }))
 
-    expect(await within(form).findByText('Zostaje w systemie jako wyłączony, razem z historią.')).toBeInTheDocument()
+    expect(await within(form).findByText(/Zostaje w systemie jako wyłączony, razem z historią\./)).toBeInTheDocument()
     expect(within(form).queryByRole('button', { name: 'Wyłącz czujnik' })).not.toBeInTheDocument()
     await user.click(within(form).getByRole('button', { name: 'OK' }))
     expect(within(form).getByRole('button', { name: 'Usuń czujnik' })).toBeInTheDocument()

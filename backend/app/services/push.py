@@ -225,6 +225,7 @@ async def check_silent_and_ended(now: datetime | None = None) -> None:
                 await session.scalars(
                     select(Sensor).where(
                         Sensor.silent_notified.is_(False),
+                        Sensor.archived_at.is_(None),  # wycofany na stałe: nigdy nie „zamilknie”
                         # nigdy się nie odezwał = świeżo zamontowany, to jeszcze nie awaria
                         Sensor.last_seen.is_not(None),
                         Sensor.last_seen < silent_since,
