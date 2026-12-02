@@ -37,12 +37,14 @@ Kolejka wysyła się sama przy starcie aplikacji, gdy telefon złapie sieć (zda
 | `offline.sensors` | ostatnia lista czujników, login właściciela i godzina | przy każdym udanym pobraniu mapy |
 | `offline.outbox` | montaże i przeniesienia czekające na wysłanie: login, czujnik, nazwa, pozycja, godzina, ewentualnie powód odmowy | po zapisie bez internetu, po wysłaniu, po **Odrzuć** |
 
-- token logowania jest tam, gdzie był (`token`). Bez internetu nie da się go sprawdzić, więc aplikacja ufa mu do pierwszego połączenia. Wtedy backend odpowie `401`, jeśli wygasł, i pokaże się logowanie
+- token logowania jest tam, gdzie był (`token`). Bez internetu nie da się go sprawdzić, więc aplikacja ufa mu do pierwszego połączenia. Po starcie bez internetu sprawdza go ponownie, gdy telefon złapie sieć (zdarzenie `online`), i co 30 s. Jeśli backend odpowie `401`, pokaże się logowanie, a jeśli token jest dobry, aplikacja bierze świeże dane użytkownika z serwera
 - **Wyloguj** i wygasła sesja (`401`) kasują `offline.user` i `offline.sensors`, żeby następna osoba na tym telefonie nie widziała cudzych czujników
 - `offline.outbox` kasuje tylko **Wyloguj** (po ostrzeżeniu). Wygasła sesja go nie rusza, żeby zmiany doszły po ponownym zalogowaniu
 - lista i kolejka innej osoby nigdy się nie pokażą: przy odczycie sprawdzany jest login
 
-**Brak internetu** to brak odpowiedzi serwera: `fetch` rzuca wyjątek albo serwer pośredniczący (Caddy) odpowiada `502`, `503` lub `504`. Każda inna odpowiedź (np. `401`, `500`) znaczy, że serwer jest, więc pokazuje się zwykły błąd.
+**Brak internetu** to brak odpowiedzi serwera: `fetch` rzuca `TypeError` albo serwer pośredniczący (Caddy) odpowiada `502`, `503` lub `504`. Każda inna odpowiedź (np. `401`, `500`) znaczy, że serwer jest, więc pokazuje się zwykły błąd. Inny wyjątek (np. błąd w naszym kodzie) też nie jest brakiem internetu.
+
+Gdy pamięć telefonu jest pełna albo przeglądarka blokuje `localStorage`, zapis się nie udaje, ale aplikacja działa dalej, tylko bez kopii na brak internetu.
 
 ## Jak sprawdzić
 

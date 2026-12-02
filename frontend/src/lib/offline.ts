@@ -8,11 +8,12 @@ import type { Sensor, User } from '@/api/types'
 const USER_KEY = 'offline.user'
 const SENSORS_KEY = 'offline.sensors'
 
-// no answer from the server: no network at all (fetch throws), or the proxy in front of it
-// cannot reach it (502, 503, 504). Any other answer means the server is there.
+// no answer from the server: no network at all (fetch throws a TypeError), or the proxy in
+// front of it cannot reach it (502, 503, 504). Any other answer means the server is there, and
+// any other error (e.g. a bug in our code) is not "no internet" either.
 export function isOffline(err: unknown): boolean {
-  if (!(err instanceof ApiError)) return true
-  return err.status === 502 || err.status === 503 || err.status === 504
+  if (err instanceof TypeError) return true
+  return err instanceof ApiError && (err.status === 502 || err.status === 503 || err.status === 504)
 }
 
 function read<T>(key: string): T | null {
@@ -25,8 +26,16 @@ function read<T>(key: string): T | null {
   }
 }
 
+function write(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // full storage or storage blocked: the app works on, only without the copy for no internet
+  }
+}
+
 export function saveUser(user: User) {
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
+  write(USER_KEY, user)
 }
 
 export function savedUser(): User | null {
@@ -43,7 +52,7 @@ export interface SavedSensors {
 
 export function saveSensors(login: string, sensors: Sensor[], at = new Date()) {
   const saved: SavedSensors = { login, at: at.toISOString(), sensors }
-  localStorage.setItem(SENSORS_KEY, JSON.stringify(saved))
+  write(SENSORS_KEY, saved)
 }
 
 export function savedSensors(login: string): SavedSensors | null {
