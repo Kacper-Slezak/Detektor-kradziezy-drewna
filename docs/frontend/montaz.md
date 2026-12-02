@@ -37,6 +37,29 @@ Gdy GPS jest słaby (gęsty las) albo trzeba poprawić pozycję z biura, leśnic
 1. w formularzu montażu albo przeniesienia **Wskaż na mapie**
 2. w panelu pojawia się mała mapa z czerwonym krzyżykiem na środku i podpowiedzią „Przesuń mapę, aż skład będzie pod krzyżykiem.” Mapę przesuwa się palcem, myszką albo strzałkami
 3. **Tu** zapisuje miejsce pod krzyżykiem: pod spodem widać np. `50.06123, 19.95123 · wskazane na mapie` (zamiast „±8 m”). **Anuluj** zostawia poprzednią pozycję
+4. przy dużym oddaleniu (przybliżenie mniejsze niż 15, np. cała Polska) **Tu** jest nieaktywne, a pod mapą jest „Przybliż mapę, żeby wskazać skład.” Nie da się postawić czujnika „gdzieś w Polsce” przypadkiem
+
+### Wpisanie współrzędnych
+
+Pod mapą jest pole **Albo wpisz współrzędne**. Przydaje się bez internetu, kiedy mapa jest szara, a leśniczy ma współrzędne z innej aplikacji z mapami offline (np. mapy.cz) albo z dokumentów:
+
+1. wpisz albo wklej współrzędne i **Pokaż** (albo Enter)
+2. mapa przeskakuje tak, że to miejsce jest pod krzyżykiem
+3. **Tu**, jak przy zwykłym wskazaniu
+
+Przyjmowane zapisy (`src/lib/coords.ts`):
+
+| Przykład | Uwagi |
+|---|---|
+| `50.0647, 19.9450` | szerokość, potem długość |
+| `50,0647 19,945` | przecinek dziesiętny, oddzielone spacją |
+| `50.0647N, 19.9450E` | jak kopiuje mapy.cz |
+| `N 50.0647 E 19.945`, `50.0647° N, 19.945° E` | litery przed albo po, ze stopniami lub bez |
+| `19.945E, 50.0647N` | litery mówią, która liczba jest która |
+| `19.945, 50.0647` | bez liter: kolejność odwrócona, jeśli tylko tak wypada w Polsce |
+
+- stopnie z minutami (`50°3'52.9"N`) nie są przyjmowane, pojawia się „Nie rozumiem tych współrzędnych…”
+- miejsce poza Polską (szerokość 49–55°, długość 14–24,2°) daje „Te współrzędne są poza Polską…”, bo to prawie zawsze literówka
 
 Mapa zaczyna od najlepszego miejsca, jakie znamy:
 
@@ -48,7 +71,7 @@ Mapa zaczyna od najlepszego miejsca, jakie znamy:
 | 4 | cała Polska, gdy w leśnictwie nie ma jeszcze żadnej pinezki |
 
 - przy wskazanym miejscu nie ma ostrzeżenia o dokładności, bo leśniczy sam widzi, gdzie stawia krzyżyk
-- mapa potrzebuje internetu (kafelki OpenStreetMap). Bez internetu zostaje GPS
+- mapa potrzebuje internetu (kafelki OpenStreetMap). Bez internetu jest szara: zostaje GPS albo wpisanie współrzędnych
 - backend dostaje to samo co z GPS-u (`lat`, `lon`), nie wie, skąd pochodzi pozycja
 
 ## Gdy nie ma pozycji

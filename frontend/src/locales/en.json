@@ -284,6 +284,14 @@
     "pickHere": "Here",
     "pickCancel": "Cancel",
     "picked": "pointed on the map",
+    "pickZoomIn": "Zoom in to point at the stack.",
+    "coords": "Or type the coordinates",
+    "coordsShow": "Show",
+    "coordsHint": "E.g. 50.0647, 19.9450 or 50.0647N, 19.9450E (from mapy.cz). The place appears under the cross, then Here.",
+    "coordsErrors": {
+      "format": "These coordinates are not clear. Type e.g. 50.0647, 19.9450",
+      "outsidePoland": "These coordinates are outside Poland. Check for a typo"
+    },
     "accuracy": "±{{meters}} m",
     "poorAccuracy": "Poor accuracy, try again in the open",
     "save": "Save",

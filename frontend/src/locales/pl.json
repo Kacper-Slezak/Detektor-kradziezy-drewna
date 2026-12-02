@@ -281,6 +281,14 @@
     "pickHere": "Tu",
     "pickCancel": "Anuluj",
     "picked": "wskazane na mapie",
+    "pickZoomIn": "Przybliż mapę, żeby wskazać skład.",
+    "coords": "Albo wpisz współrzędne",
+    "coordsShow": "Pokaż",
+    "coordsHint": "Np. 50.0647, 19.9450 albo 50.0647N, 19.9450E (z mapy.cz). Miejsce pojawi się pod krzyżykiem, potem Tu.",
+    "coordsErrors": {
+      "format": "Nie rozumiem tych współrzędnych. Wpisz np. 50.0647, 19.9450",
+      "outsidePoland": "Te współrzędne są poza Polską. Sprawdź, czy nie ma literówki"
+    },
     "accuracy": "±{{meters}} m",
     "poorAccuracy": "Słaba dokładność, spróbuj ponownie na otwartym terenie",
     "save": "Zapisz",
