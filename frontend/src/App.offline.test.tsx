@@ -1,8 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { setToken } from '@/api/client'
+import { ApiError, getToken, setToken } from '@/api/client'
 import type { Sensor, User } from '@/api/types'
 import { savedSensors, saveSensors, savedUser, saveUser } from '@/lib/offline'
 
@@ -88,6 +88,43 @@ describe('without the internet', () => {
     render(<App />)
 
     expect(await screen.findByRole('alert', {}, mapTimeout)).toHaveTextContent('Brak połączenia z serwerem')
+  })
+})
+
+describe('when the internet comes back after starting without it', () => {
+  async function startOffline() {
+    setToken('mock-3')
+    saveUser(blazej)
+    saveSensors('blazej', [sensor])
+    vi.mocked(me).mockImplementationOnce(noInternet)
+    vi.mocked(listSensors).mockImplementationOnce(noInternet)
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Mapa czujników' }, mapTimeout)
+  }
+
+  it('goes to the login page when the token expired in the meantime', async () => {
+    await startOffline()
+    vi.mocked(me).mockImplementationOnce(() => Promise.reject(new ApiError(401, 'Token wygasł')))
+
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+
+    expect(await screen.findByRole('button', { name: 'Zaloguj się' })).toBeInTheDocument()
+    expect(getToken()).toBeNull()
+    expect(savedUser()).toBeNull()
+  })
+
+  it('stays on the map with the fresh user when the token is still good', async () => {
+    await startOffline()
+
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+
+    await vi.waitFor(() => expect(me).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('heading', { name: 'Mapa czujników' })).toBeInTheDocument()
+    expect(getToken()).toBe('mock-3')
   })
 })
 

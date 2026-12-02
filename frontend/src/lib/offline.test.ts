@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import type { Sensor, User } from '@/api/types'
@@ -21,6 +21,13 @@ describe('isOffline', () => {
   it.each([401, 403, 404, 422, 500])('is false when the server answered %i', (status) => {
     expect(isOffline(new ApiError(status, '…'))).toBe(false)
   })
+
+  it.each([
+    ['a broken answer', new SyntaxError('Unexpected token')],
+    ['a bug in our code', new Error('oops')],
+  ])('is false for %s', (_, err) => {
+    expect(isOffline(err)).toBe(false)
+  })
 })
 
 describe('saved data', () => {
@@ -42,6 +49,19 @@ describe('saved data', () => {
     localStorage.setItem('offline.sensors', '"just text"')
     expect(savedUser()).toBeNull()
     expect(savedSensors('blazej')).toBeNull()
+  })
+
+  it('does not break the app when the phone storage is full', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    try {
+      expect(() => saveUser(user)).not.toThrow()
+      expect(() => saveSensors('blazej', sensors)).not.toThrow()
+    } finally {
+      setItem.mockRestore()
+    }
+    expect(savedUser()).toBeNull()
   })
 
   it('forgets everything at logout', () => {
