@@ -336,3 +336,14 @@ async def test_csv_pusty_okres_ma_tylko_naglowek(client, manager, data):
         )
     )
     assert len(table) == 1 and table[0][0] == "typ"
+
+
+async def test_zarchiwizowany_poza_licznikami_czujnikow(client, manager, data, session_maker):
+    async with session_maker() as s:
+        (await s.get(Sensor, S1)).archived_at = datetime.now(UTC)
+        await s.commit()
+    body = (await get(client, manager)).json()
+    # alarmy i wydania zostają, ale S1 nie liczy się już do stanu czujników
+    assert body["alarms"]["total"] == 4
+    assert body["releases"] == 2
+    assert body["sensors"] == {"total": 2, "silent": 1, "low_battery": 1}

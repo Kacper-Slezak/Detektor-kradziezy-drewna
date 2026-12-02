@@ -38,13 +38,14 @@ Czujnik trzeba dodać w panelu, zanim zacznie wysyłać dane. Backend odrzuca ra
 - **✏️ w wierszu** otwiera edycję: można zmienić leśnictwo, nazwę i **włączenie**. ID się nie zmienia, bo pochodzi z urządzenia
 - **leśniczego przypisujemy przez leśnictwo.** Czujnik obsługują aktywni leśniczy jego leśnictwa, więc kolumna Leśniczy i listy leśnictw w formularzach („Leśnictwo Dąbrowa · Błażej Kowalski”) wynikają z kont użytkowników. Gdy leśniczy się zmieni, wystarczy przepiąć konto, a czujniki przejdą same
 
-### Wyłączanie i usuwanie
+### Wyłączanie, archiwizacja i usuwanie
 
 - **Czujnik włączony** : wyłączony czujnik nie zgłasza alarmów, a jego pinezka jest szara. Historia alarmów i wydań zostaje, a po włączeniu czujnik wraca do swojego stanu. Niezamontowanego czujnika nie da się włączyć, bo włącza go montaż
+- **Zarchiwizuj czujnik** (tylko admin): wycofanie na stałe, bez powrotu, np. płytka zniszczona albo stos zlikwidowany. Wymaga powodu i drugiego potwierdzenia. Czujnik znika z tabeli i mapy, jego ramki są odrzucane, a alarmy i wydania zostają. Czujnika z alarmem bez odpowiedzi nie da się zarchiwizować. Zarchiwizowane są w zakładce **Archiwum** nad tabelą, tylko do odczytu (data i powód pod stanem)
 - **Usuń czujnik** : tylko czujnik **bez alarmów i wydań**, np. dodany z literówką w ID albo testowy. Po usunięciu znika z tabeli
 - czujnik z historią backend odrzuca (`409`), bo alarmy i wydania to ewidencja. Apka nie pokazuje wtedy błędu, tylko wyjaśnienie i przycisk **Wyłącz czujnik**. Gdy czujnik jest już wyłączony, zostaje samo wyjaśnienie
 
-Endpointy: `PATCH /sensors/{id}` z `{ "active": false }` i `DELETE /sensors/{id}` ([api.md, sekcja 2](../backend/api.md)).
+Endpointy: `PATCH /sensors/{id}` z `{ "active": false }`, `POST /sensors/{id}/archive` z `{ "reason" }`, `GET /sensors?archived=true` i `DELETE /sensors/{id}` ([api.md, sekcja 2](../backend/api.md)).
 
 Endpointy `GET /sensors` (wszystkie czujniki), `POST /sensors` z polami `{ "id", "range_id", "name" }` i pole `range_id` w `PATCH /sensors/{id}` są uzgodnione z backendem, ale jeszcze ich nie ma ani w `api.md`, ani w kodzie. Do tego czasu sekcja działa tylko na mocku (`VITE_USE_MOCK=true`), a na prawdziwym backendzie pokazuje błąd 404. Sekcja pobiera też `GET /users`, żeby pokazać leśniczych.
 

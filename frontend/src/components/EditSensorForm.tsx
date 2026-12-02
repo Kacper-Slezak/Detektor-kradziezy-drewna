@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Trash2 } from 'lucide-react'
+import { Archive, Trash2 } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
-import { deleteSensor, updateSensor } from '@/api/sensors'
+import { archiveSensor, deleteSensor, updateSensor } from '@/api/sensors'
 import type { Range, Sensor } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,9 +17,18 @@ interface EditSensorFormProps {
   onDeleted: (id: string) => void
   // a sensor with history cannot be deleted; switching it off is offered instead
   onSwitchedOff: (sensor: Sensor) => void
+  // withdrawn for good: it leaves the list, its history stays
+  onArchived: (sensor: Sensor) => void
 }
 
-export function EditSensorForm({ sensor, ranges, onSaved, onDeleted, onSwitchedOff }: EditSensorFormProps) {
+export function EditSensorForm({
+  sensor,
+  ranges,
+  onSaved,
+  onDeleted,
+  onSwitchedOff,
+  onArchived,
+}: EditSensorFormProps) {
   const { t } = useTranslation()
   const [rangeId, setRangeId] = useState(sensor.range_id === null ? '' : String(sensor.range_id))
   const [name, setName] = useState(sensor.name ?? '')
@@ -34,6 +43,11 @@ export function EditSensorForm({ sensor, ranges, onSaved, onDeleted, onSwitchedO
   const [deleteError, setDeleteError] = useState<string | null>(null)
   // 409 from the backend: alarms and releases are records, so the sensor stays
   const [hasHistory, setHasHistory] = useState(false)
+  // archiving cannot be undone either, so it also asks once more, with a reason
+  const [confirmingArchive, setConfirmingArchive] = useState(false)
+  const [archiveReason, setArchiveReason] = useState('')
+  const [archiving, setArchiving] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -83,6 +97,29 @@ export function EditSensorForm({ sensor, ranges, onSaved, onDeleted, onSwitchedO
       setDeleteError(err instanceof ApiError ? err.message : t('errors.network'))
       setDeleting(false)
     }
+  }
+
+  async function handleArchive() {
+    const reason = archiveReason.trim()
+    if (!reason) {
+      setArchiveError(t('sensors.archive.reasonRequired'))
+      return
+    }
+    setArchiving(true)
+    setArchiveError(null)
+    try {
+      onArchived(await archiveSensor(sensor.id, reason))
+    } catch (err) {
+      // 409: an unanswered alarm; the backend text says what to do
+      setArchiveError(err instanceof ApiError ? err.message : t('errors.network'))
+      setArchiving(false)
+    }
+  }
+
+  function cancelArchive() {
+    setConfirmingArchive(false)
+    setArchiveReason('')
+    setArchiveError(null)
   }
 
   function cancelDelete() {
@@ -210,6 +247,48 @@ export function EditSensorForm({ sensor, ranges, onSaved, onDeleted, onSwitchedO
               {t('sensors.delete.open')}
             </Button>
             <p className="text-xs text-muted-foreground">{t('sensors.delete.hint')}</p>
+          </>
+        )}
+      </section>
+
+      <section aria-label={t('sensors.archive.section')} className="flex flex-col gap-3 border-t pt-4">
+        {confirmingArchive ? (
+          <>
+            <p className="text-sm">
+              <span className="font-medium">{t('sensors.archive.question', { id: sensor.id })}</span>{' '}
+              {t('sensors.archive.cannotUndo')}
+            </p>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="archive-reason">{t('sensors.archive.reason')}</Label>
+              <Input
+                id="archive-reason"
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                maxLength={500}
+                placeholder={t('sensors.archive.reasonPlaceholder')}
+              />
+            </div>
+            {archiveError && (
+              <p role="alert" className="text-sm text-destructive">
+                {archiveError}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="outline" disabled={archiving} onClick={cancelArchive}>
+                {t('sensors.archive.cancel')}
+              </Button>
+              <Button type="button" variant="destructive" disabled={archiving} onClick={handleArchive}>
+                {t(archiving ? 'sensors.archive.archiving' : 'sensors.archive.confirm')}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Button type="button" variant="outline" onClick={() => setConfirmingArchive(true)}>
+              <Archive />
+              {t('sensors.archive.open')}
+            </Button>
+            <p className="text-xs text-muted-foreground">{t('sensors.archive.hint')}</p>
           </>
         )}
       </section>

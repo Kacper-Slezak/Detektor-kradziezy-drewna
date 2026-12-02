@@ -18,7 +18,7 @@ from app.config import settings
 from app.db import get_session
 from app.protocol.decoder import FrameError, decrypt_payload_hex, parse_aes_key
 from app.schemas import IngestIn, IngestOut
-from app.services.ingest import UnknownSensorError, ingest
+from app.services.ingest import ArchivedSensorError, UnknownSensorError, ingest
 from app.services.push import notify_alarm, notify_low_battery
 
 log = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ async def require_ingest_key(
         200: {"description": "Duplikat – ramka już była, nic nie zapisano"},
         401: {"description": "Brak lub zły klucz X-Ingest-Key"},
         404: {"description": "Nieznany czujnik"},
+        410: {"description": "Czujnik zarchiwizowany, ramka odrzucona"},
         422: {"description": "Błędna ramka"},
     },
 )
@@ -86,6 +87,12 @@ async def ingest_frame(
         log.warning("Ramka od nieznanego czujnika: %s", body.device)
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"Nieznany czujnik: {body.device}"
+        ) from None
+    except ArchivedSensorError:
+        # wycofany czujnik nie powinien nadawać: płytka wróciła do lasu albo ktoś ją ma
+        log.warning("Ramka od zarchiwizowanego czujnika: %s (odrzucona)", body.device)
+        raise HTTPException(
+            status.HTTP_410_GONE, f"Czujnik zarchiwizowany: {body.device}"
         ) from None
 
     if result.alarm_created and result.alarm_id is not None:
