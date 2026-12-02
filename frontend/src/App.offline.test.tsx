@@ -212,6 +212,25 @@ describe('changes saved without the internet', () => {
     expect(queuedMounts('blazej')).toEqual([])
   })
 
+  it('keeps the pin of a refused change where the server has it', async () => {
+    setToken('mock-3')
+    saveUser(blazej)
+    saveSensors('blazej', [sensor])
+    localStorage.setItem(
+      'offline.outbox',
+      JSON.stringify([{ login: 'blazej', sensorId: sensor.id, mount: moved, at: '2026-12-01T13:00:00.000Z', rejected: 'Brak uprawnień' }]),
+    )
+    vi.mocked(me).mockImplementationOnce(noInternet)
+    vi.mocked(listSensors).mockImplementationOnce(noInternet)
+
+    render(<App />)
+
+    expect(await screen.findByTitle('Skład przy drodze 5: Działa', {}, mapTimeout)).toBeInTheDocument()
+    expect(screen.queryByTitle(/Nowy skład/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/czeka na wysłanie/)).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Serwer nie przyjął zmiany „Nowy skład”: Brak uprawnień')
+  })
+
   it('warns before logging out when something was not sent', async () => {
     setToken('mock-3')
     saveUser(blazej)

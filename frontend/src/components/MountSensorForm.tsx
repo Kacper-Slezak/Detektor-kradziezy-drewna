@@ -70,8 +70,9 @@ export function MountSensorForm({ sensors, onMounted, moving = false, offline = 
     setSaving(true)
     setError(null)
     const mount: SensorMount = { name: name.trim(), lat: position.lat, lon: position.lon }
+    let saved: Sensor
     try {
-      onMounted(await mountSensor(sensorId, mount))
+      saved = await mountSensor(sensorId, mount)
     } catch (err) {
       if (onQueued && isOffline(err)) {
         onQueued(sensorId, mount)
@@ -79,7 +80,10 @@ export function MountSensorForm({ sensors, onMounted, moving = false, offline = 
       }
       setError(err instanceof ApiError ? err.message : t('errors.network'))
       setSaving(false)
+      return
     }
+    // outside the try: once the server has it, nothing may put it in the queue again
+    onMounted(saved)
   }
 
   return (

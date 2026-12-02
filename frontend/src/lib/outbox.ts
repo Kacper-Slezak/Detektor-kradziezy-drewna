@@ -62,10 +62,12 @@ export function clearOutbox() {
   localStorage.removeItem(OUTBOX_KEY)
 }
 
-// The sensors as the forester left them: queued locations and names over the server's list
+// The sensors as the forester left them: queued locations and names over the server's list.
+// A refused change is left out: the pin stays where the server has it
 export function withQueued(sensors: Sensor[], queued: QueuedMount[]): Sensor[] {
-  if (queued.length === 0) return sensors
-  const byId = new Map(queued.map((e) => [e.sensorId, e.mount]))
+  const waiting = queued.filter((e) => !e.rejected)
+  if (waiting.length === 0) return sensors
+  const byId = new Map(waiting.map((e) => [e.sensorId, e.mount]))
   return sensors.map((s) => {
     const mount = byId.get(s.id)
     return mount ? { ...s, name: mount.name, lat: mount.lat, lon: mount.lon } : s

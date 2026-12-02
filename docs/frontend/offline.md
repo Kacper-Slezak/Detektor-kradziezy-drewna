@@ -26,7 +26,7 @@ Kolejka wysyła się sama przy starcie aplikacji, gdy telefon złapie sieć (zda
 
 - jeden czujnik ma w kolejce tylko jeden wpis. Drugie przeniesienie zastępuje pierwsze
 - `401` (wygasła sesja): zmiany czekają do ponownego zalogowania tej samej osoby
-- inna odmowa serwera, np. `403` (czujnik przeszedł do innego leśnictwa) albo `404`: nad mapą jest czerwona karta z powodem i przyciskami **Spróbuj ponownie** i **Odrzuć**. Taka zmiana nie wysyła się sama, dopóki leśniczy nie zdecyduje
+- inna odmowa serwera, np. `403` (czujnik przeszedł do innego leśnictwa) albo `404`: nad mapą jest czerwona karta z powodem i przyciskami **Spróbuj ponownie** i **Odrzuć**. Taka zmiana nie wysyła się sama, dopóki leśniczy nie zdecyduje. Pinezka wraca wtedy na miejsce zapisane na serwerze
 - **Wyloguj** z niewysłanymi zmianami najpierw ostrzega, że przepadną (**Wyloguj mimo to** albo **Anuluj**)
 
 ## Co jest zapisane w telefonie

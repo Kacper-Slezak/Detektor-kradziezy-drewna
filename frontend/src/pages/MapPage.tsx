@@ -149,7 +149,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
 
   // what the forester sees: the server's list with the waiting changes already in place
   const shown = useMemo(() => (sensors === null ? null : withQueued(sensors, queued)), [sensors, queued])
-  const pendingIds = useMemo(() => new Set(queued.map((e) => e.sensorId)), [queued])
+  const pendingIds = useMemo(() => new Set(queued.filter((e) => !e.rejected).map((e) => e.sensorId)), [queued])
   const waiting = queued.filter((e) => !e.rejected).length
   const rejected = queued.filter((e) => e.rejected)
 

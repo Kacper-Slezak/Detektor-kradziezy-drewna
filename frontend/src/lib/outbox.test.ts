@@ -60,6 +60,12 @@ describe('withQueued', () => {
       other,
     ])
   })
+
+  it('leaves a refused change out: the pin stays where the server has it', () => {
+    const refused = { login: 'blazej', sensorId: other.id, mount: there, at: '2026-12-01T13:00:00.000Z', rejected: 'Brak uprawnień' }
+
+    expect(withQueued([other], [refused])).toEqual([other])
+  })
 })
 
 describe('sendQueued', () => {
