@@ -627,3 +627,19 @@ async def test_stare_i_recznie_zakonczone_wydanie_bez_pusha(
     assert sent.calls == []
     async with session_maker() as s:
         assert (await s.get(Release, old_id)).end_notified is True
+
+
+async def test_zarchiwizowany_bez_pushy_o_ciszy_i_koncu_wydania(
+    sent, session_maker, make_user, ranges
+):
+    await make_user("blazej", range_id=ranges[0])
+    await add_sub(session_maker, "blazej", EP1)
+    now = datetime.now(UTC)
+    await add_release(session_maker, now - timedelta(hours=4), now - timedelta(minutes=5))
+    async with session_maker() as s:
+        sensor = await s.get(Sensor, SENSOR_ID)
+        sensor.last_seen = now - timedelta(hours=13)
+        sensor.archived_at = now - timedelta(hours=1)
+        await s.commit()
+    await push.check_silent_and_ended(now)
+    assert sent.calls == []

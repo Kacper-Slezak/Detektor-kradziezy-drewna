@@ -61,7 +61,7 @@ def _with_sensor() -> Select:
     responses={
         403: {"description": "Nadleśniczy albo czujnik z innego leśnictwa"},
         404: {"description": "Brak czujnika"},
-        409: {"description": "Czujnik niezamontowany albo wydanie dla niego już trwa"},
+        409: {"description": "Czujnik niezamontowany, zarchiwizowany albo wydanie już trwa"},
         422: {"description": "Koniec w przeszłości albo za daleko w przyszłości"},
     },
 )
@@ -79,6 +79,8 @@ async def create_release(
             status.HTTP_404_NOT_FOUND, f"Czujnik o id {sensor_id} nie istnieje"
         )
     check_range_access(sensor.range_id, user, OTHER_RANGE)
+    if sensor.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Czujnik jest zarchiwizowany")
     if sensor.lat is None or sensor.lon is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

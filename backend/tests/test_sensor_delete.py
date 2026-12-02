@@ -102,7 +102,7 @@ async def test_czujnik_z_historia_409_i_nic_nie_znika(
     r = await delete(client, admin_headers)
     assert r.status_code == 409
     assert (
-        "historię" in r.json()["detail"] and "PATCH active=false" in r.json()["detail"]
+        "historię" in r.json()["detail"] and "/archive" in r.json()["detail"]
     )
     assert await exists(session_maker, SENSOR_ID)
     assert await count(session_maker, Message, SENSOR_ID) == 1  # ramki też zostają

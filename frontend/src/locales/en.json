@@ -135,8 +135,8 @@
       "confirm": "Delete",
       "deleting": "Deleting…",
       "hasHistory": "This sensor cannot be deleted, because it has alarms or releases.",
-      "switchOffHint": "You can switch it off: it stops raising alarms, and the history stays.",
-      "alreadyOff": "It stays in the system switched off, with its history.",
+      "switchOffHint": "You can switch it off: it stops raising alarms, and the history stays. If it is withdrawn for good, archive it below.",
+      "alreadyOff": "It stays in the system switched off, with its history. If it is withdrawn for good, archive it below.",
       "switchOff": "Switch the sensor off",
       "switchingOff": "Switching off…",
       "ok": "OK"
@@ -190,7 +190,27 @@
       "alarm": "Alarm",
       "silent": "No contact",
       "inactive": "Turned off",
-      "unmounted": "Not mounted"
+      "unmounted": "Not mounted",
+      "archived": "Archived"
+    },
+    "archived": "Sensor {{id}} archived. It is in the Archive tab.",
+    "views": {
+      "label": "List view",
+      "current": "Sensors",
+      "archive": "Archive"
+    },
+    "archive": {
+      "section": "Archiving the sensor",
+      "open": "Archive sensor",
+      "hint": "For good, no way back: the sensor leaves the map, its frames are rejected, alarms and releases stay in the history.",
+      "question": "Archive sensor {{id}}?",
+      "cannotUndo": "This cannot be undone.",
+      "reason": "Reason",
+      "reasonPlaceholder": "e.g. board destroyed, pile hauled away",
+      "reasonRequired": "Give a reason for archiving.",
+      "cancel": "Cancel",
+      "confirm": "Archive",
+      "archiving": "Archiving…"
     }
   },
   "map": {
@@ -199,7 +219,7 @@
     "legend": "Legend",
     "noSensors": "No mounted sensors",
     "offline": "No internet. Data from {{time}}.",
-    "sensorNotFound": "Sensor {{id}} is not on the map.",
+    "sensorNotFound": "Sensor {{id}} is not on the map: it is not mounted or it is archived.",
     "unmounted_one": "{{count}} sensor waiting to be mounted",
     "unmounted_other": "{{count}} sensors waiting to be mounted",
     "unmounted_few": "{{count}} sensors waiting to be mounted",

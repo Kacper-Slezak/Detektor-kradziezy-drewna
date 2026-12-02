@@ -117,7 +117,7 @@ Zapytanie: `{"device": "<DevEUI>", "payload_hex": "<ramka>", "received_at": "…
 1. Sprawdza `X-Ingest-Key` (`INGEST_API_KEY`); zły albo brak → `401`.
 2. Przy `FRAME_AES_KEY`: odszyfrowuje i sprawdza dopełnienie; jawna ramka albo zły klucz → `422`.
 3. Dekoduje: wersja, typ, długość, wartości procentowe; błąd → `422`. Wersja 1 lub 2 przy `LEGACY_FRAMES=false` → `422`.
-4. Szuka czujnika po `device`; nieznany → `404`.
+4. Szuka czujnika po `device`; nieznany → `404`, zarchiwizowany → `410` (ramka odrzucona).
 5. Sprawdza parę (`boot_id`, licznik); nie nowsza niż ostatnia → `200 duplicate`, nic nie zapisuje. Przeskok licznika zapisuje w logu jako zgubione ramki.
 6. Zapisuje ramkę w `messages` (także gdy alarm jest wyciszony) i stan czujnika: `last_seen`, bateria, `boot_id`, licznik.
 7. ALARM: gdy czujnik jest wyłączony albo trwa wydanie, alarm nie powstaje (`muted: true`). W przeciwnym razie dokleja ramkę do otwartego alarmu z ostatnich 10 min albo tworzy nowy.

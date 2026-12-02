@@ -107,7 +107,8 @@ async def summary(
 
     per_sensor: dict[str, dict] = {}
     for s in sensors:
-        mounted = s.lat is not None and s.lon is not None
+        # zarchiwizowany nie liczy się do stanu czujników, ale jego alarmy i wydania tak
+        mounted = s.lat is not None and s.lon is not None and s.archived_at is None
         per_sensor[s.id] = {
             "sensor_id": s.id,
             "name": s.name,
