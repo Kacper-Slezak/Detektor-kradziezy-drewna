@@ -42,7 +42,8 @@
       "users": "Users",
       "sensors": "Sensors",
       "ranges": "Forest ranges",
-      "logs": "Logs"
+      "logs": "Logs",
+      "reports": "Reports"
     }
   },
   "users": {
@@ -235,7 +236,8 @@
     "viewReleasesOngoing_one": "Releases, {{count}} ongoing",
     "viewReleasesOngoing_other": "Releases, {{count}} ongoing",
     "viewReleasesOngoing_few": "Releases, {{count}} ongoing",
-    "viewReleasesOngoing_many": "Releases, {{count}} ongoing"
+    "viewReleasesOngoing_many": "Releases, {{count}} ongoing",
+    "viewReports": "Reports"
   },
   "alarms": {
     "title": "Alarms",
@@ -412,5 +414,51 @@
     "count": "{{shown}} of {{total}} entries",
     "note": "Latest entries from the backend's memory. A restart or deploy clears them.",
     "disabled": "Log view is disabled (ADMIN_LOGS_ENABLED=false)"
+  },
+  "reports": {
+    "title": "Reports",
+    "period": "Report period",
+    "presets": "Quick period choice",
+    "preset": {
+      "7d": "7 days",
+      "30d": "30 days",
+      "month": "This month",
+      "quarter": "This quarter",
+      "year": "This year"
+    },
+    "from": "From",
+    "to": "To",
+    "download": "Download CSV",
+    "downloading": "Downloading…",
+    "problem": {
+      "missing": "Choose both dates.",
+      "order": "The “To” date cannot be before “From”.",
+      "tooLong": "The period can be at most {{days}} days."
+    },
+    "utcNote": "Days are counted in UTC, both included. The sensor state is for now, not for the period.",
+    "alarms": "Alarms",
+    "alarmsDetail": "theft {{theft}} · false {{falseAlarm}} · unanswered {{unanswered}}",
+    "releases": "Timber releases",
+    "releasesDetail": "started in this period",
+    "sensors": "Sensors on the map",
+    "sensorsDetail": "no contact {{silent}} · low battery {{lowBattery}}",
+    "perWeek": "Alarms per week",
+    "legend": "Legend",
+    "legendTheft": "Theft",
+    "legendOther": "Other alarms",
+    "week": "Week {{range}}: {{alarms}} alarms, {{theft}} of them theft",
+    "noAlarms": "No alarms in this period.",
+    "asTable": "Show as a table",
+    "perSensor": "Sensors",
+    "noSensors": "No sensors in this period.",
+    "showOnMap": "Show {{name}} on the map",
+    "table": {
+      "sensor": "Sensor",
+      "alarms": "Alarms",
+      "theft": "Theft",
+      "falseAlarm": "False",
+      "releases": "Releases",
+      "week": "Week"
+    }
   }
 }

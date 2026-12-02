@@ -14,6 +14,7 @@ import { resetRoute } from '@/lib/route'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { LogsPage } from '@/pages/LogsPage'
+import { ReportsPage } from '@/pages/ReportsPage'
 import { SensorsPage } from '@/pages/SensorsPage'
 import { UsersPage } from '@/pages/UsersPage'
 
@@ -138,6 +139,7 @@ function App() {
           )}
           {adminSection === 'users' && <UsersPage currentUserId={user.id} />}
           {adminSection === 'sensors' && <SensorsPage />}
+          {adminSection === 'reports' && <ReportsPage title />}
           {adminSection === 'logs' && logsEnabled && <LogsPage />}
         </AdminLayout>
       )

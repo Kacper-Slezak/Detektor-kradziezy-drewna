@@ -147,6 +147,42 @@ export interface ReleaseFilters {
   offset?: number
 }
 
+// Types from section 5. Raporty (district manager and admin)
+
+// whole days in UTC, both included, RRRR-MM-DD; at most 366 days
+export interface ReportPeriod {
+  from: string
+  to: string
+}
+
+export interface ReportSensorRow {
+  sensor_id: string
+  name: string | null
+  alarms: number
+  theft: number
+  false_alarm: number
+  releases: number
+}
+
+export interface ReportWeek {
+  // ISO week, e.g. "2026-W27"; every week of the period, also the empty ones
+  week: string
+  alarms: number
+  theft: number
+}
+
+export interface ReportSummary {
+  period: ReportPeriod
+  // unanswered: still "new", no answer from the forester
+  alarms: { total: number; theft: number; false_alarm: number; unanswered: number }
+  releases: number
+  // the state now, not over the period: mounted sensors, silent ones, battery under 20%
+  sensors: { total: number; silent: number; low_battery: number }
+  // most alarms first
+  per_sensor: ReportSensorRow[]
+  per_week: ReportWeek[]
+}
+
 // Types from section 4. Alarmy
 
 export type AlarmStatus = 'new' | 'theft' | 'false_alarm'

@@ -42,7 +42,8 @@
       "users": "Użytkownicy",
       "sensors": "Czujniki",
       "ranges": "Leśnictwa",
-      "logs": "Logi"
+      "logs": "Logi",
+      "reports": "Raporty"
     }
   },
   "users": {
@@ -232,7 +233,8 @@
     "viewReleases": "Wydania",
     "viewReleasesOngoing_one": "Wydania, {{count}} trwa",
     "viewReleasesOngoing_few": "Wydania, {{count}} trwają",
-    "viewReleasesOngoing_many": "Wydania, {{count}} trwa"
+    "viewReleasesOngoing_many": "Wydania, {{count}} trwa",
+    "viewReports": "Raporty"
   },
   "alarms": {
     "title": "Alarmy",
@@ -408,5 +410,51 @@
     "count": "{{shown}} z {{total}} wpisów",
     "note": "Ostatnie wpisy z pamięci backendu. Restart albo wdrożenie je czyści.",
     "disabled": "Podgląd logów jest wyłączony (ADMIN_LOGS_ENABLED=false)"
+  },
+  "reports": {
+    "title": "Raporty",
+    "period": "Okres raportu",
+    "presets": "Szybki wybór okresu",
+    "preset": {
+      "7d": "7 dni",
+      "30d": "30 dni",
+      "month": "Ten miesiąc",
+      "quarter": "Ten kwartał",
+      "year": "Ten rok"
+    },
+    "from": "Od",
+    "to": "Do",
+    "download": "Pobierz CSV",
+    "downloading": "Pobieranie…",
+    "problem": {
+      "missing": "Wybierz obie daty.",
+      "order": "Data „Do” nie może być wcześniejsza niż „Od”.",
+      "tooLong": "Okres może mieć najwyżej {{days}} dni."
+    },
+    "utcNote": "Dni liczone są w czasie UTC, oba włącznie. Stan czujników jest na teraz, nie na okres.",
+    "alarms": "Alarmy",
+    "alarmsDetail": "kradzież {{theft}} · fałszywe {{falseAlarm}} · bez odpowiedzi {{unanswered}}",
+    "releases": "Wydania drewna",
+    "releasesDetail": "rozpoczęte w tym okresie",
+    "sensors": "Czujniki na mapie",
+    "sensorsDetail": "bez kontaktu {{silent}} · słaba bateria {{lowBattery}}",
+    "perWeek": "Alarmy w tygodniach",
+    "legend": "Legenda",
+    "legendTheft": "Kradzież",
+    "legendOther": "Inne alarmy",
+    "week": "Tydzień {{range}}: alarmy {{alarms}}, w tym kradzież {{theft}}",
+    "noAlarms": "Brak alarmów w tym okresie.",
+    "asTable": "Pokaż jako tabelę",
+    "perSensor": "Czujniki",
+    "noSensors": "Brak czujników w tym okresie.",
+    "showOnMap": "Pokaż {{name}} na mapie",
+    "table": {
+      "sensor": "Czujnik",
+      "alarms": "Alarmy",
+      "theft": "Kradzież",
+      "falseAlarm": "Fałszywe",
+      "releases": "Wydania",
+      "week": "Tydzień"
+    }
   }
 }

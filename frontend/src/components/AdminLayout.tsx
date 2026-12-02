@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { KeyRound, LogOut, Menu, Radio, ScrollText, Trees, Users, X, type LucideIcon } from 'lucide-react'
+import { ChartColumn, KeyRound, LogOut, Menu, Radio, ScrollText, Trees, Users, X, type LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 
 import type { User } from '@/api/types'
@@ -12,7 +12,7 @@ import { LanguageSwitcher } from '@/components/LanguageSwitcher'
 import { ThemeSwitcher } from '@/components/ThemeSwitcher'
 import { Button } from '@/components/ui/button'
 
-export type AdminSection = 'users' | 'sensors' | 'logs'
+export type AdminSection = 'users' | 'sensors' | 'reports' | 'logs'
 
 interface NavItem {
   id: AdminSection | 'ranges'
@@ -25,6 +25,7 @@ const NAV: NavItem[] = [
   { id: 'users', icon: Users, ready: true },
   { id: 'sensors', icon: Radio, ready: true },
   { id: 'ranges', icon: Trees, ready: false },
+  { id: 'reports', icon: ChartColumn, ready: true },
   { id: 'logs', icon: ScrollText, ready: true },
 ]
 
