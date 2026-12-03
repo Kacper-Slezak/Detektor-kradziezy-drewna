@@ -71,10 +71,14 @@ class Logistic:
 class MLP:
     """d -> H ReLU -> 1, Adam, weighted log-loss; small enough for the LoPy."""
 
-    def __init__(self, H=16, l2=1e-3, iters=1500, lr=0.01, seed=0):
+    def __init__(self, H=16, l2=1e-3, iters=1500, lr=0.01, seed=0, lam=0.0, margin=2.0):
         self.H, self.l2, self.iters, self.lr, self.seed = H, l2, iters, lr, seed
+        self.lam, self.margin = lam, margin
 
-    def fit(self, X, y, w=None):
+    def fit(self, X, y, w=None, pairs=None):
+        """pairs: (n_pairs, 2) row indices into X, (engine + background, background alone).
+        Adds lam * mean softplus(margin - (o_mix - o_bg)) (pairwise ranking, RankNet-style hinge,
+        Burges et al., ICML 2005), so the engine must raise the logit above its own background."""
         rng = np.random.default_rng(self.seed)
         self.mu = X.mean(0)
         self.sd = X.std(0) + 1e-6
@@ -91,6 +95,11 @@ class MLP:
             o = h @ P[2] + P[3][0]                       # (n,)
             p = 1 / (1 + np.exp(-o))
             g = w * (p - y)                              # (n,)
+            if pairs is not None and self.lam > 0:
+                r = o[pairs[:, 0]] - o[pairs[:, 1]]      # (n_pairs,)
+                s = self.lam / len(pairs) / (1 + np.exp(r - self.margin))   # d/dr of -softplus(m - r)
+                np.subtract.at(g, pairs[:, 0], s)
+                np.add.at(g, pairs[:, 1], s)
             gW2 = h.T @ g + self.l2 * P[2]
             gb2 = np.array([g.sum()])
             gh = np.outer(g, P[2]) * (h > 0)
@@ -216,7 +225,25 @@ def class_weights(M, idx):
     return w / w.mean()
 
 
-def cross_val(X, M, make_model, verbose=True):
+def _fit(make_model, X, y, M, tr, pairs):
+    """Fit on rows tr. With pairs, rows of pairs inside the fold join the fit; rows that are
+    not pointwise-trainable (-3/+3 dB storm mixes) get zero pointwise weight and act only
+    through the ranking term."""
+    trainable = ~((M['kind'] == 'engine_mix') & np.isin(M['snr'], ('-3.0', '3.0')))
+    if pairs is None:
+        tr = tr[trainable[tr]]
+        return make_model().fit(X[tr], y[tr], class_weights(M, tr))
+    ok = np.isin(pairs[:, 0], tr) & np.isin(pairs[:, 1], tr)
+    rows = np.union1d(tr, pairs[ok].ravel())
+    pos = {r: k for k, r in enumerate(rows)}
+    pr = np.array([[pos[a], pos[b]] for a, b in pairs[ok]], dtype=np.int64)
+    w = np.zeros(len(rows))
+    t = trainable[rows]
+    w[t] = class_weights(M, rows[t])
+    return make_model().fit(X[rows], y[rows], w, pairs=pr)
+
+
+def cross_val(X, M, make_model, verbose=True, pairs=None):
     """Returns out-of-fold decision for ESC-50, external decision from the all-data model."""
     src = M['src']
     fold = M['fold'].astype(int)
@@ -228,14 +255,13 @@ def cross_val(X, M, make_model, verbose=True):
     ext = ~(esc | ice)
     # storm/rain/wind mixtures at -3/+3 dB are evaluation-only: training on them hurt every
     # group in the ablation (AUC 0.953 -> 0.938), probably because the engine is masked
-    trainable = ~((M['kind'] == 'engine_mix') & np.isin(M['snr'], ('-3.0', '3.0')))
     for k in range(1, 6):
-        tr = np.where(((esc & (fold != k)) | ice) & trainable)[0]
+        tr = np.where((esc & (fold != k)) | ice)[0]
         te = np.where(esc & (fold == k))[0]
-        m = make_model().fit(X[tr], y[tr], class_weights(M, tr))
+        m = _fit(make_model, X, y, M, tr, pairs)
         dec[te] = m.decision(X[te])
-    tr = np.where((esc | ice) & trainable)[0]
-    m = make_model().fit(X[tr], y[tr], class_weights(M, tr))
+    tr = np.where(esc | ice)[0]
+    m = _fit(make_model, X, y, M, tr, pairs)
     dec[ext] = m.decision(X[ext])
     dec[ice] = m.decision(X[ice])                      # in-sample, for reference only
     return dec, m
