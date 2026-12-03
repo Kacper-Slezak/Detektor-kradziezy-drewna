@@ -492,3 +492,40 @@ describe('sensor map', () => {
     expect(await within(views).findByRole('button', { name: 'Alarmy' })).toBeInTheDocument()
   })
 })
+
+describe('reports', () => {
+  it('a district manager opens them from the header and goes from a sensor to the map', async () => {
+    render(<App />)
+    const user = await logIn('bogdan', 'tajne123')
+    const views = await screen.findByRole('navigation', { name: 'Widok' }, mapTimeout)
+
+    await user.click(within(views).getByRole('button', { name: 'Raporty' }))
+
+    expect(window.location.pathname).toBe('/reports')
+    expect(screen.getByRole('heading', { name: 'Raporty' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Pokaż Skład przy drodze 5 na mapie' }, mapTimeout))
+
+    expect(window.location.pathname).toBe('/sensors/70B3D57ED0051234')
+    expect(await screen.findByRole('heading', { name: 'Mapa czujników' })).toBeInTheDocument()
+  })
+
+  it('are not there for a forester, also not from the address', async () => {
+    window.history.replaceState(null, '', '/reports')
+    setToken('mock-3')
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'Mapa czujników' }, mapTimeout)).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'Widok' })).queryByRole('button', { name: 'Raporty' })).not.toBeInTheDocument()
+  })
+
+  it('the admin finds them in the panel menu', async () => {
+    render(<App />)
+    const user = await logIn('admin', 'admin123')
+    const menu = await screen.findByRole('navigation', { name: 'Menu panelu' })
+
+    await user.click(within(menu).getByRole('button', { name: 'Raporty' }))
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Raporty' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Alarmy w tygodniach' }, mapTimeout)).toBeInTheDocument()
+  })
+})

@@ -20,6 +20,8 @@ import type {
   NewUser,
   PushSubscriptionBody,
   Range,
+  ReportPeriod,
+  ReportSummary,
   Release,
   ReleaseFilters,
   Sensor,
@@ -878,4 +880,130 @@ export function mockPushSubscribers(): { login: string; endpoint: string; device
     endpoint: s.endpoint,
     device_label: s.device_label,
   }))
+}
+
+// Reports (api.md, section 5), worked out from the alarms and releases above like the backend does.
+// The example alarms are from October 2026, so "this quarter" shows them
+
+const REPORT_MAX_DAYS = 366
+const DAY_MS = 24 * HOUR_MS
+const LOW_BATTERY = 20
+
+function reportPeriod(token: string | null, { from, to }: ReportPeriod) {
+  const { user } = accountByToken(token)
+  if (user.role === 'forester') throw new ApiError(403, 'Brak uprawnień')
+  const day = /^\d{4}-\d{2}-\d{2}$/
+  const start = Date.parse(`${from}T00:00:00Z`)
+  const end = Date.parse(`${to}T00:00:00Z`)
+  if (!day.test(from) || !day.test(to) || Number.isNaN(start) || Number.isNaN(end)) {
+    throw new ApiError(422, 'Nieprawidłowa data, oczekiwano RRRR-MM-DD')
+  }
+  if (end < start) throw new ApiError(422, 'Data „to” nie może być wcześniejsza niż „from”')
+  if ((end - start) / DAY_MS + 1 > REPORT_MAX_DAYS) throw new ApiError(422, `Okres może mieć najwyżej ${REPORT_MAX_DAYS} dni`)
+  // the whole day "to" belongs to the period
+  return { start, end: end + DAY_MS }
+}
+
+// The backend counts report days in Polish time (Europe/Warsaw, with summer time):
+// an alarm at 00:30 on 1 December belongs to 1 December, although in UTC it is still 30 November
+const polishDayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' })
+const polishTimeFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Warsaw',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+// RRRR-MM-DD on the Polish calendar
+const polishDay = (iso: string) => polishDayFormat.format(new Date(iso))
+// RRRR-MM-DD GG:MM:SS in Polish time, like the backend's CSV
+const polishTime = (iso: string) => polishTimeFormat.format(new Date(iso))
+const inReportPeriod = ({ from, to }: ReportPeriod, iso: string) => {
+  const day = polishDay(iso)
+  return day >= from && day <= to
+}
+
+// ISO week of a moment, e.g. "2026-W42"; 1 January 2027 is "2026-W53"
+function isoWeek(time: number): string {
+  const date = new Date(time)
+  const day = (date.getUTCDay() + 6) % 7
+  // the Thursday of the same week decides the year
+  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - day + 3))
+  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1)
+  const week = Math.ceil(((thursday.getTime() - yearStart) / DAY_MS + 1) / 7)
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+}
+
+export async function mockReportSummary(token: string | null, period: ReportPeriod): Promise<ReportSummary> {
+  await delay()
+  const { start, end } = reportPeriod(token, period)
+  const inPeriod = (iso: string) => inReportPeriod(period, iso)
+  const periodAlarms = alarms.filter((a) => inPeriod(a.detected_at))
+  const periodReleases = releases.filter((r) => inPeriod(r.starts_at))
+  const mounted = sensors.filter((s) => s.lat !== null && s.lon !== null && !s.archived_at)
+
+  const perSensor = sensors
+    .map((s) => {
+      const own = periodAlarms.filter((a) => a.sensor.id === s.id)
+      return {
+        sensor_id: s.id,
+        name: s.name,
+        alarms: own.length,
+        theft: own.filter((a) => a.status === 'theft').length,
+        false_alarm: own.filter((a) => a.status === 'false_alarm').length,
+        releases: periodReleases.filter((r) => r.sensor_id === s.id).length,
+      }
+    })
+    .filter((row) => mounted.some((s) => s.id === row.sensor_id) || row.alarms > 0 || row.releases > 0)
+    .sort((a, b) => b.alarms - a.alarms || (a.name ?? '').localeCompare(b.name ?? '') || a.sensor_id.localeCompare(b.sensor_id))
+
+  const weeks: ReportSummary['per_week'] = []
+  for (let time = start; time < end; time += DAY_MS) {
+    const week = isoWeek(time)
+    if (weeks.at(-1)?.week !== week) weeks.push({ week, alarms: 0, theft: 0 })
+  }
+  for (const alarm of periodAlarms) {
+    const row = weeks.find((w) => w.week === isoWeek(Date.parse(`${polishDay(alarm.detected_at)}T00:00:00Z`)))!
+    row.alarms += 1
+    if (alarm.status === 'theft') row.theft += 1
+  }
+
+  return {
+    period: { ...period },
+    alarms: {
+      total: periodAlarms.length,
+      theft: periodAlarms.filter((a) => a.status === 'theft').length,
+      false_alarm: periodAlarms.filter((a) => a.status === 'false_alarm').length,
+      unanswered: periodAlarms.filter((a) => a.status === 'new').length,
+    },
+    releases: periodReleases.length,
+    sensors: {
+      total: mounted.length,
+      silent: mounted.filter((s) => s.state === 'silent').length,
+      low_battery: mounted.filter((s) => s.battery_pct !== null && s.battery_pct < LOW_BATTERY).length,
+    },
+    per_sensor: perSensor,
+    per_week: weeks,
+  }
+}
+
+// a shorter CSV than the backend's (fewer columns), enough to see the download work
+export async function mockReportCsv(token: string | null, period: ReportPeriod): Promise<Blob> {
+  await delay()
+  reportPeriod(token, period)
+  const inPeriod = (iso: string) => inReportPeriod(period, iso)
+  const cell = (value: string | number | null) => (value === null ? '' : String(value).replaceAll(';', ','))
+  const rows = [
+    ['typ', 'id', 'czujnik_id', 'czujnik', 'start (czas polski)', 'status'],
+    ...alarms
+      .filter((a) => inPeriod(a.detected_at))
+      .map((a) => ['alarm', a.id, a.sensor.id, a.sensor.name, polishTime(a.detected_at), a.status]),
+    ...releases
+      .filter((r) => inPeriod(r.starts_at))
+      .map((r) => ['wydanie', r.id, r.sensor_id, sensors.find((s) => s.id === r.sensor_id)?.name ?? null, polishTime(r.starts_at), '']),
+  ]
+  const text = rows.map((row) => row.map(cell).join(';')).join('\r\n')
+  return new Blob(['﻿' + text + '\r\n'], { type: 'text/csv;charset=utf-8' })
 }

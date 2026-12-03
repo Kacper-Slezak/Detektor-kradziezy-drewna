@@ -505,3 +505,14 @@ describe('timber releases', () => {
     await expect(mock.mockEndRelease('mock-3', 99)).rejects.toMatchObject({ status: 404 })
   })
 })
+
+describe('reports', () => {
+  // the backend counts report days and CSV times in Polish time (Europe/Warsaw)
+  it('writes CSV times in Polish time', async () => {
+    const blob = await mock.mockReportCsv('mock-4', { from: '2026-10-14', to: '2026-10-14' })
+    const [header, ...rows] = (await blob.text()).replace('﻿', '').trim().split('\r\n')
+    expect(header.split(';')[4]).toBe('start (czas polski)')
+    // 2026-10-14T21:35:50Z is 23:35:50 in summer time (UTC+2)
+    expect(rows.map((row) => row.split(';')[4])).toContain('2026-10-14 23:35:50')
+  })
+})

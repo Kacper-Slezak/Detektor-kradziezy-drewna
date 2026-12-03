@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bell, KeyRound, LocateFixed, LogOut, Map as MapIcon, Menu, Truck } from 'lucide-react'
+import { Bell, ChartColumn, KeyRound, LocateFixed, LogOut, Map as MapIcon, Menu, Truck } from 'lucide-react'
 import { cn } from 'cn'
 
 import { ApiError } from '@/api/client'
@@ -23,10 +23,11 @@ import { goTo, parseRoute, type Route } from '@/lib/route'
 import { formatDateTime, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
 import { AlarmsPage } from '@/pages/AlarmsPage'
 import { ReleasesPage } from '@/pages/ReleasesPage'
+import { ReportsPage } from '@/pages/ReportsPage'
 
 type View = Route['view']
 
-const TITLE = { map: 'map.title', alarms: 'alarms.title', releases: 'releases.title' } as const
+const TITLE = { map: 'map.title', alarms: 'alarms.title', releases: 'releases.title', reports: 'reports.title' } as const
 
 // big enough to hit with a thumb (about 44 px)
 const VIEW_BUTTON = 'h-11 gap-2 px-3 text-base [&_svg]:size-5!'
@@ -54,7 +55,11 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const [menuOpen, setMenuOpen] = useState(false)
   // the view comes from the address, so a push can open a given alarm
   const [route, setRoute] = useState<Route>(() => parseRoute())
-  const view = route.view
+  // api.md section 5: reports are for the district manager (a forester would get 403)
+  const canReport = user.role === 'district_manager'
+  // what is shown: a forester at /reports sees the map
+  const shownRoute: Route = route.view === 'reports' && !canReport ? { view: 'map' } : route
+  const view = shownRoute.view
   // bumping it loads the sensors again, e.g. after answering an alarm
   const [sensorsKey, setSensorsKey] = useState(0)
   const [mountOpen, setMountOpen] = useState(false)
@@ -78,6 +83,13 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  // a row of the report opens the map on that sensor, like a push about it
+  function openSensor(sensorId: string) {
+    const next: Route = { view: 'map', sensorId }
+    goTo(next)
+    setRoute(next)
+  }
 
   function setView(next: View) {
     const nextRoute: Route = next === 'alarms' ? { view: 'alarms', alarmId: null } : { view: next }
@@ -291,6 +303,18 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               </span>
             )}
           </Button>
+          {canReport && (
+            <Button
+              variant={view === 'reports' ? 'secondary' : 'ghost'}
+              aria-current={view === 'reports' ? 'page' : undefined}
+              aria-label={t('map.viewReports')}
+              className={VIEW_BUTTON}
+              onClick={() => setView('reports')}
+            >
+              <ChartColumn />
+              <span className={label('reports')}>{t('map.viewReports')}</span>
+            </Button>
+          )}
         </nav>
         <span className="hidden truncate text-sm text-muted-foreground lg:inline">
           {user.full_name}
@@ -302,11 +326,13 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
       </header>
 
       <main className="relative min-h-0 flex-1">
-        {view === 'releases' ? (
+        {view === 'reports' ? (
+          <ReportsPage onOpenSensor={openSensor} />
+        ) : view === 'releases' ? (
           <ReleasesPage
             // a new release from the address starts the page again
-            key={route.releaseId ?? 'list'}
-            focusId={route.releaseId ?? null}
+            key={shownRoute.releaseId ?? 'list'}
+            focusId={shownRoute.releaseId ?? null}
             sensors={shown ?? []}
             canEnd={user.role === 'forester'}
             onEnded={reloadSensors}
@@ -314,8 +340,8 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
         ) : view === 'alarms' ? (
           <AlarmsPage
             // a new alarm from the address starts the list again
-            key={route.alarmId ?? 'list'}
-            focusId={route.alarmId}
+            key={shownRoute.alarmId ?? 'list'}
+            focusId={shownRoute.alarmId}
             canRespond={user.role === 'forester'}
             onAnswered={() => setSensorsKey((k) => k + 1)}
           />
