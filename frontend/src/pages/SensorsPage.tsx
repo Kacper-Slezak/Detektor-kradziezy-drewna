@@ -26,9 +26,15 @@ export function SensorsPage() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Sensor | null>(null)
   // short confirmation above the tiles after adding or editing a sensor
-  const [notice, setNotice] = useState<{ kind: 'added' | 'saved' | 'deleted' | 'switchedOff'; id: string } | null>(
-    null,
-  )
+  const [notice, setNotice] = useState<{
+    kind: 'added' | 'saved' | 'deleted' | 'switchedOff' | 'archived'
+    id: string
+  } | null>(null)
+  // archived sensors are a separate, read-only list, loaded on the first visit
+  const [view, setView] = useState<'current' | 'archive'>('current')
+  const [archived, setArchived] = useState<Sensor[] | null>(null)
+  // own error, so a failed archive load does not hide the main table
+  const [archiveError, setArchiveError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -48,6 +54,21 @@ export function SensorsPage() {
     }
   }, [t])
 
+  useEffect(() => {
+    if (view !== 'archive' || archived !== null) return
+    let cancelled = false
+    listSensors({ archived: true })
+      .then((loaded) => {
+        if (!cancelled) setArchived(loaded)
+      })
+      .catch((err) => {
+        if (!cancelled) setArchiveError(err instanceof ApiError ? err.message : t('errors.network'))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [view, archived, t])
+
   function handleCreated(sensor: Sensor) {
     setSensors((current) => [...(current ?? []), sensor])
     setNotice({ kind: 'added', id: sensor.id })
@@ -63,6 +84,14 @@ export function SensorsPage() {
   function handleSwitchedOff(sensor: Sensor) {
     setSensors((current) => (current ?? []).map((s) => (s.id === sensor.id ? sensor : s)))
     setNotice({ kind: 'switchedOff', id: sensor.id })
+    setEditing(null)
+  }
+
+  function handleArchived(sensor: Sensor) {
+    setSensors((current) => (current ?? []).filter((s) => s.id !== sensor.id))
+    // not loaded yet: it will come with the first visit to the archive
+    setArchived((current) => current && [...current, sensor])
+    setNotice({ kind: 'archived', id: sensor.id })
     setEditing(null)
   }
 
@@ -86,7 +115,9 @@ export function SensorsPage() {
   }))
 
   const query = search.trim().toLowerCase()
-  const shown = (sensors ?? []).filter(
+  const rows = view === 'current' ? sensors : archived
+  const rowsError = view === 'current' ? loadError : archiveError
+  const shown = (rows ?? []).filter(
     (s) => !query || s.id.toLowerCase().includes(query) || s.name?.toLowerCase().includes(query),
   )
 
@@ -116,7 +147,25 @@ export function SensorsPage() {
         </div>
       )}
 
-      {stats && (
+      <div role="group" aria-label={t('sensors.views.label')} className="flex gap-2">
+        {(['current', 'archive'] as const).map((v) => (
+          <Button
+            key={v}
+            variant={view === v ? 'secondary' : 'ghost'}
+            size="sm"
+            aria-pressed={view === v}
+            onClick={() => {
+              // switching views retries a failed archive load
+              setArchiveError(null)
+              setView(v)
+            }}
+          >
+            {t(`sensors.views.${v}`)}
+          </Button>
+        ))}
+      </div>
+
+      {view === 'current' && stats && (
         <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {stats.map(({ label, value }) => (
             <div key={label} className="flex flex-col-reverse gap-1 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
@@ -140,11 +189,11 @@ export function SensorsPage() {
           />
         </div>
 
-        {loadError ? (
+        {rowsError ? (
           <p role="alert" className="p-4 text-sm text-destructive">
-            {loadError}
+            {rowsError}
           </p>
-        ) : sensors === null ? (
+        ) : rows === null ? (
           <p role="status" className="p-4 text-muted-foreground">
             {t('app.loading')}
           </p>
@@ -185,6 +234,12 @@ export function SensorsPage() {
                           <span aria-hidden className={cn('size-2 rounded-full', STATUS_DOT[status])} />
                           {t(`sensors.status.${status}`)}
                         </span>
+                        {sensor.archived_at && (
+                          <p className="text-xs text-muted-foreground">
+                            {formatDateTime(sensor.archived_at, i18n.language)}
+                            {sensor.archive_reason && ` · ${sensor.archive_reason}`}
+                          </p>
+                        )}
                       </td>
                       <td
                         className={cn(
@@ -198,14 +253,17 @@ export function SensorsPage() {
                         {sensor.last_seen ? formatDateTime(sensor.last_seen, i18n.language) : '—'}
                       </td>
                       <td className="px-1 py-1 text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t('sensors.edit.open', { id: sensor.id })}
-                          onClick={() => setEditing(sensor)}
-                        >
-                          <Pencil />
-                        </Button>
+                        {/* archived: read-only, there is nothing to edit */}
+                        {!sensor.archived_at && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t('sensors.edit.open', { id: sensor.id })}
+                            onClick={() => setEditing(sensor)}
+                          >
+                            <Pencil />
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   )
@@ -248,6 +306,7 @@ export function SensorsPage() {
               onSaved={handleSaved}
               onDeleted={handleDeleted}
               onSwitchedOff={handleSwitchedOff}
+              onArchived={handleArchived}
             />
           )}
         </SheetContent>

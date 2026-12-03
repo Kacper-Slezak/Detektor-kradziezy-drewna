@@ -342,6 +342,7 @@ export async function mockListSensors(token: string | null, filters: SensorFilte
     .filter((s) => !filters.state || s.state === filters.state)
     .filter((s) => filters.range_id === undefined || s.range_id === filters.range_id)
     .filter((s) => !filters.unmounted || s.lat === null)
+    .filter((s) => (filters.archived ? !!s.archived_at : !s.archived_at))
     .map((s) => ({ ...s }))
 }
 
@@ -350,7 +351,11 @@ export async function mockCreateSensor(token: string | null, newSensor: NewSenso
   adminByToken(token)
   const id = newSensor.id.toUpperCase()
   if (!SENSOR_ID.test(id)) throw new ApiError(400, 'ID czujnika musi mieć 16 znaków szesnastkowych')
-  if (sensors.some((s) => s.id === id)) throw new ApiError(409, `Czujnik ${id} jest już dodany`)
+  const existing = sensors.find((s) => s.id === id)
+  if (existing?.archived_at) {
+    throw new ApiError(409, `Czujnik ${id} jest zarchiwizowany; archiwizacja jest nieodwracalna`)
+  }
+  if (existing) throw new ApiError(409, `Czujnik ${id} jest już dodany`)
   if (!ranges.some((r) => r.id === newSensor.range_id)) throw new ApiError(400, 'Nie ma takiego leśnictwa')
 
   // a new sensor stays inactive until a forester mounts it
@@ -379,6 +384,7 @@ export async function mockUpdateSensor(token: string | null, id: string, changes
   adminByToken(token)
   const sensor = sensors.find((s) => s.id === id)
   if (!sensor) throw new ApiError(404, `Nie ma czujnika ${id}`)
+  if (sensor.archived_at) throw new ApiError(409, `Czujnik ${id} jest zarchiwizowany i nie można go zmieniać`)
   if (changes.range_id !== undefined && !ranges.some((r) => r.id === changes.range_id)) {
     throw new ApiError(400, 'Nie ma takiego leśnictwa')
   }
@@ -409,10 +415,30 @@ export async function mockDeleteSensor(token: string | null, id: string): Promis
     throw new ApiError(
       409,
       `Czujnik ma historię (alarmy: ${alarmCount}, wydania: ${releaseCount}), więc nie można go usunąć. ` +
-        'Wyłącz go zamiast tego (PATCH active=false).',
+        'Zarchiwizuj go zamiast tego (POST /sensors/{id}/archive).',
     )
   }
   sensors.splice(index, 1)
+}
+
+export async function mockArchiveSensor(token: string | null, id: string, reason: string): Promise<Sensor> {
+  await delay()
+  const { user } = adminByToken(token)
+  const sensor = sensors.find((s) => s.id === id)
+  if (!sensor) throw new ApiError(404, `Czujnik o id ${id} nie istnieje`)
+  if (sensor.archived_at) throw new ApiError(409, `Czujnik ${id} jest już zarchiwizowany`)
+  const trimmed = reason.trim()
+  if (trimmed.length < 1 || trimmed.length > 500) throw new ApiError(422, 'Powód musi mieć od 1 do 500 znaków')
+  const open = alarms.find((a) => a.sensor.id === id && a.status === 'new')
+  if (open) throw new ApiError(409, `Czujnik ma alarm bez odpowiedzi (id ${open.id}); najpierw go obsłuż`)
+  Object.assign(sensor, {
+    active: false,
+    state: 'archived',
+    archived_at: new Date().toISOString(),
+    archived_by: user.login,
+    archive_reason: trimmed,
+  })
+  return { ...sensor }
 }
 
 export async function mockMountSensor(token: string | null, id: string, mount: SensorMount): Promise<Sensor> {
@@ -421,6 +447,7 @@ export async function mockMountSensor(token: string | null, id: string, mount: S
   if (user.role === 'district_manager') throw new ApiError(403, 'Brak uprawnień')
   const sensor = sensors.find((s) => s.id === id)
   if (!sensor) throw new ApiError(404, `Nie ma czujnika ${id}`)
+  if (sensor.archived_at) throw new ApiError(409, `Czujnik ${id} jest zarchiwizowany i nie można go zmieniać`)
   if (user.role === 'forester' && sensor.range_id !== user.range?.id) {
     throw new ApiError(403, 'Czujnik jest w innym leśnictwie')
   }

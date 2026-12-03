@@ -159,6 +159,14 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const focusId = route.view === 'map' ? (route.sensorId ?? null) : null
   const focusMissing = focusId !== null && sensors !== null && !mounted.some((s) => s.id === focusId)
   const unmountedSensors = (shown ?? []).filter((s) => s.lat === null)
+  // the middle of the sensors on the map (the forester's range): where the map for pointing at a
+  // place starts when the sensor has none yet
+  const near = mounted.length
+    ? {
+        lat: mounted.reduce((sum, s) => sum + s.lat!, 0) / mounted.length,
+        lon: mounted.reduce((sum, s) => sum + s.lon!, 0) / mounted.length,
+      }
+    : null
   // api.md: only a forester mounts (the district manager would get 403)
   const canMount = user.role === 'forester' && unmountedSensors.length > 0
 
@@ -436,6 +444,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               key={moving.id}
               sensors={[moving]}
               onMounted={handleMounted}
+              near={near}
               moving
               offline={dataFrom !== null}
               onQueued={handleQueued}
@@ -445,6 +454,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               <MountSensorForm
                 sensors={unmountedSensors}
                 onMounted={handleMounted}
+                near={near}
                 offline={dataFrom !== null}
                 onQueued={handleQueued}
               />

@@ -16,6 +16,7 @@ export const STATUS_DOT: Record<Status, string> = {
   alarm: 'bg-red-500',
   silent: 'bg-amber-500',
   inactive: 'bg-muted-foreground',
+  archived: 'bg-muted-foreground/40',
   unmounted: 'bg-muted-foreground',
 }
 

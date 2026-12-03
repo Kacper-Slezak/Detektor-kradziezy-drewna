@@ -11,11 +11,8 @@ import { cn } from 'cn'
 
 import type { Sensor } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import { POLAND_CENTER, POLAND_ZOOM, TILE_ATTRIBUTION, TILE_URL } from '@/lib/map-tiles'
 import { formatDateTime, LOW_BATTERY_PCT, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
-
-// whole Poland, when there is nothing to show yet
-const POLAND_CENTER: [number, number] = [52.1, 19.4]
-const POLAND_ZOOM = 6
 // close enough to see the stack the sensor is on
 const FOCUS_ZOOM = 16
 
@@ -91,10 +88,7 @@ export function SensorMap({ sensors, className, focusId, onMove, onRelease, onEn
       bounds={bounds}
       boundsOptions={{ padding: [40, 40], maxZoom: 15 }}
     >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
+      <TileLayer attribution={TILE_ATTRIBUTION} url={TILE_URL} />
       {mounted.map((sensor) => {
         const status = statusOf(sensor)
         const label = sensor.name ?? sensor.id

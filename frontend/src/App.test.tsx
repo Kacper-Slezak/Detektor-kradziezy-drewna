@@ -327,7 +327,7 @@ describe('sensor map', () => {
     setToken('mock-3')
     render(<App />)
 
-    expect(await screen.findByText('Czujnika 70B3D57ED0059ABC nie ma na mapie.', {}, mapTimeout)).toBeInTheDocument()
+    expect(await screen.findByText('Czujnika 70B3D57ED0059ABC nie ma na mapie: jest niezamontowany albo zarchiwizowany.', {}, mapTimeout)).toBeInTheDocument()
   })
 
   it('goes back to the map with the back button', async () => {

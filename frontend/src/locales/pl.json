@@ -135,8 +135,8 @@
       "confirm": "Usuń",
       "deleting": "Usuwanie…",
       "hasHistory": "Tego czujnika nie można usunąć, bo ma alarmy lub wydania.",
-      "switchOffHint": "Możesz go wyłączyć: przestanie zgłaszać alarmy, a historia zostanie.",
-      "alreadyOff": "Zostaje w systemie jako wyłączony, razem z historią.",
+      "switchOffHint": "Możesz go wyłączyć: przestanie zgłaszać alarmy, a historia zostanie. Jeśli został wycofany na stałe, zarchiwizuj go niżej.",
+      "alreadyOff": "Zostaje w systemie jako wyłączony, razem z historią. Jeśli został wycofany na stałe, zarchiwizuj go niżej.",
       "switchOff": "Wyłącz czujnik",
       "switchingOff": "Wyłączanie…",
       "ok": "OK"
@@ -190,7 +190,27 @@
       "alarm": "Alarm",
       "silent": "Bez kontaktu",
       "inactive": "Wyłączony",
-      "unmounted": "Niezamontowany"
+      "unmounted": "Niezamontowany",
+      "archived": "Zarchiwizowany"
+    },
+    "archived": "Zarchiwizowano czujnik {{id}}. Jest w zakładce Archiwum.",
+    "views": {
+      "label": "Widok listy",
+      "current": "Czujniki",
+      "archive": "Archiwum"
+    },
+    "archive": {
+      "section": "Archiwizacja czujnika",
+      "open": "Zarchiwizuj czujnik",
+      "hint": "Na stałe, bez powrotu: czujnik znika z mapy, jego ramki są odrzucane, a alarmy i wydania zostają w historii.",
+      "question": "Zarchiwizować czujnik {{id}}?",
+      "cannotUndo": "Tego nie da się cofnąć.",
+      "reason": "Powód",
+      "reasonPlaceholder": "np. płytka zniszczona, stos wywieziony",
+      "reasonRequired": "Podaj powód archiwizacji.",
+      "cancel": "Anuluj",
+      "confirm": "Zarchiwizuj",
+      "archiving": "Archiwizowanie…"
     }
   },
   "map": {
@@ -199,7 +219,7 @@
     "legend": "Legenda",
     "noSensors": "Brak zamontowanych czujników",
     "offline": "Brak internetu. Dane z {{time}}.",
-    "sensorNotFound": "Czujnika {{id}} nie ma na mapie.",
+    "sensorNotFound": "Czujnika {{id}} nie ma na mapie: jest niezamontowany albo zarchiwizowany.",
     "unmounted_one": "{{count}} czujnik czeka na montaż",
     "unmounted_few": "{{count}} czujniki czekają na montaż",
     "unmounted_many": "{{count}} czujników czeka na montaż",
@@ -265,9 +285,9 @@
     "open": "Zamontuj",
     "move": "Przenieś czujnik",
     "title": "Montaż czujnika",
-    "description": "Stań przy składzie i pobierz pozycję z telefonu.",
+    "description": "Stań przy składzie i pobierz pozycję z telefonu albo wskaż miejsce na mapie.",
     "moveTitle": "Przeniesienie czujnika",
-    "moveDescription": "Stań przy nowym składzie i pobierz pozycję z telefonu.",
+    "moveDescription": "Stań przy nowym składzie i pobierz pozycję z telefonu albo wskaż miejsce na mapie.",
     "sensor": "Czujnik",
     "name": "Nazwa",
     "nameHint": "np. „Skład przy drodze 5”",
@@ -276,6 +296,20 @@
     "relocate": "Pobierz ponownie",
     "locating": "Szukam pozycji…",
     "current": "Obecna pozycja: {{lat}}, {{lon}}",
+    "pickOnMap": "Wskaż na mapie",
+    "pickHint": "Przesuń mapę, aż skład będzie pod krzyżykiem.",
+    "pickMap": "Mapa do wskazania miejsca",
+    "pickHere": "Tu",
+    "pickCancel": "Anuluj",
+    "picked": "wskazane na mapie",
+    "pickZoomIn": "Przybliż mapę, żeby wskazać skład.",
+    "coords": "Albo wpisz współrzędne",
+    "coordsShow": "Pokaż",
+    "coordsHint": "Np. 50.0647, 19.9450 albo 50.0647N, 19.9450E (z mapy.cz). Miejsce pojawi się pod krzyżykiem, potem Tu.",
+    "coordsErrors": {
+      "format": "Nie rozumiem tych współrzędnych. Wpisz np. 50.0647, 19.9450",
+      "outsidePoland": "Te współrzędne są poza Polską. Sprawdź, czy nie ma literówki"
+    },
     "accuracy": "±{{meters}} m",
     "poorAccuracy": "Słaba dokładność, spróbuj ponownie na otwartym terenie",
     "save": "Zapisz",
