@@ -18,9 +18,10 @@ router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Manager = Annotated[User, Depends(require_role("district_manager", "admin"))]
 From = Annotated[
-    date, Query(alias="from", description="Pierwszy dzień okresu (UTC), RRRR-MM-DD")
+    date,
+    Query(alias="from", description="Pierwszy dzień okresu (czas polski), RRRR-MM-DD"),
 ]
-To = Annotated[date, Query(description="Ostatni dzień okresu (UTC), włącznie")]
+To = Annotated[date, Query(description="Ostatni dzień okresu (czas polski), włącznie")]
 
 
 class PeriodOut(BaseModel):

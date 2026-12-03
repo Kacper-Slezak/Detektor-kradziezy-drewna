@@ -3,6 +3,7 @@
 import csv
 import io
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -14,8 +15,16 @@ S1, S2, S3 = "70B3D57ED0000001", "70B3D57ED0000002", "70B3D57ED0000003"
 PERIOD = {"from": "2026-11-02", "to": "2026-11-15"}  # tygodnie ISO 2026-W45 i W46
 
 
+PL = ZoneInfo("Europe/Warsaw")
+
+
 def utc(*args) -> datetime:
     return datetime(*args, tzinfo=UTC)
+
+
+def pl(*args) -> datetime:
+    """Czas polski zamieniony na UTC, tak jak backend zapisuje go w bazie."""
+    return datetime(*args, tzinfo=PL).astimezone(UTC)
 
 
 @pytest.fixture
@@ -70,32 +79,32 @@ async def data(session_maker):
 
         alarm(
             S1,
-            utc(2026, 11, 2, 10),
+            pl(2026, 11, 2, 10),
             "theft",
             response_by="blazej",
-            response_at=utc(2026, 11, 2, 11),
+            response_at=pl(2026, 11, 2, 11),
             response_comment="przewoźnik ładował 5 kłód",
         )
         alarm(
             S1,
-            utc(2026, 11, 3, 12),
+            pl(2026, 11, 3, 12),
             "false_alarm",
             sources=["vibration"],
             response_by="blazej",
-            response_at=utc(2026, 11, 3, 13),
+            response_at=pl(2026, 11, 3, 13),
             response_comment='=HYPERLINK("http://zlosliwe")',
         )
-        alarm(S2, utc(2026, 11, 9, 0, 0, 0), "new")  # poniedziałek 00:00, początek W46
-        alarm(S2, utc(2026, 11, 15, 23, 59, 59), "theft")  # ostatnia sekunda okresu
-        alarm(S1, utc(2026, 11, 16, 0, 0, 0), "theft")  # dzień po okresie: poza
-        alarm(S1, utc(2026, 11, 1, 23, 59, 59), "false_alarm")  # dzień przed: poza
+        alarm(S2, pl(2026, 11, 9, 0, 0, 0), "new")  # poniedziałek 00:00, początek W46
+        alarm(S2, pl(2026, 11, 15, 23, 59, 59), "theft")  # ostatnia sekunda okresu
+        alarm(S1, pl(2026, 11, 16, 0, 0, 0), "theft")  # dzień po okresie: poza
+        alarm(S1, pl(2026, 11, 1, 23, 59, 59), "false_alarm")  # dzień przed: poza
 
         s.add_all(
             [
                 Release(
                     sensor_id=S1,
-                    starts_at=utc(2026, 11, 4, 8),
-                    ends_at=utc(2026, 11, 4, 12),
+                    starts_at=pl(2026, 11, 4, 8),
+                    ends_at=pl(2026, 11, 4, 12),
                     carrier="TransLas",
                     log_count=40,
                     comment="umowa 12/2026",
@@ -103,14 +112,14 @@ async def data(session_maker):
                 ),
                 Release(
                     sensor_id=S2,
-                    starts_at=utc(2026, 11, 15, 23),
-                    ends_at=utc(2026, 11, 16, 3),
+                    starts_at=pl(2026, 11, 15, 23),
+                    ends_at=pl(2026, 11, 16, 3),
                     carrier="@cmd",
                 ),
                 Release(
                     sensor_id=S1,
-                    starts_at=utc(2026, 11, 16),
-                    ends_at=utc(2026, 11, 16, 4),
+                    starts_at=pl(2026, 11, 16),
+                    ends_at=pl(2026, 11, 16, 4),
                 ),  # poza
             ]
         )
@@ -187,7 +196,7 @@ async def test_podsumowanie_per_tydzien(client, manager, data):
     ]
 
 
-async def test_granice_okresu_to_dni_utc_wlacznie(client, manager, data):
+async def test_granice_okresu_to_dni_czasu_polskiego_wlacznie(client, manager, data):
     # jeden dzień: tylko 2026-11-15 (alarm 23:59:59 i wydanie 23:00)
     body = (
         await get(client, manager, **{"from": "2026-11-15", "to": "2026-11-15"})
@@ -338,7 +347,9 @@ async def test_csv_pusty_okres_ma_tylko_naglowek(client, manager, data):
     assert len(table) == 1 and table[0][0] == "typ"
 
 
-async def test_zarchiwizowany_poza_licznikami_czujnikow(client, manager, data, session_maker):
+async def test_zarchiwizowany_poza_licznikami_czujnikow(
+    client, manager, data, session_maker
+):
     async with session_maker() as s:
         (await s.get(Sensor, S1)).archived_at = datetime.now(UTC)
         await s.commit()
@@ -347,3 +358,83 @@ async def test_zarchiwizowany_poza_licznikami_czujnikow(client, manager, data, s
     assert body["alarms"]["total"] == 4
     assert body["releases"] == 2
     assert body["sensors"] == {"total": 2, "silent": 1, "low_battery": 1}
+
+
+# --- czas polski ---
+
+
+async def test_alarm_po_polnocy_polskiej_nalezy_do_nowego_dnia(
+    client, manager, data, session_maker
+):
+    # 1 grudnia 00:30 w Polsce to jeszcze 30 listopada 23:30 UTC
+    async with session_maker() as s:
+        s.add(
+            Alarm(
+                sensor_id=S1,
+                started_at=utc(2026, 11, 30, 23, 30),
+                last_frame_at=utc(2026, 11, 30, 23, 32),
+                event_type=1,
+                sources=["microphone"],
+                confidence=70,
+                duration_s=10,
+                energy=50,
+                repeats=1,
+                status="false_alarm",
+            )
+        )
+        await s.commit()
+    december = (
+        await get(client, manager, **{"from": "2026-12-01", "to": "2026-12-01"})
+    ).json()
+    assert december["alarms"]["total"] == 1
+    assert december["per_week"] == [{"week": "2026-W49", "alarms": 1, "theft": 0}]
+    november = (
+        await get(client, manager, **{"from": "2026-11-30", "to": "2026-11-30"})
+    ).json()
+    assert november["alarms"]["total"] == 0
+    # w CSV też czas polski
+    table = rows(
+        await get(
+            client, manager, "export.csv", **{"from": "2026-12-01", "to": "2026-12-01"}
+        )
+    )
+    assert table[1][5:7] == ["2026-12-01 00:30:00", "2026-12-01 00:32:00"]
+
+
+async def test_poniedzialek_po_polnocy_polskiej_to_nowy_tydzien(client, manager, data):
+    # alarm S2 z poniedziałku 9.11 00:00 czasu polskiego (8.11 23:00 UTC) liczy się do W46
+    body = (
+        await get(client, manager, **{"from": "2026-11-09", "to": "2026-11-09"})
+    ).json()
+    assert body["alarms"]["unanswered"] == 1
+    assert body["per_week"] == [{"week": "2026-W46", "alarms": 1, "theft": 0}]
+
+
+@pytest.mark.parametrize(
+    ("day", "start_utc", "end_utc"),
+    [
+        # zima: UTC+1
+        ("2026-01-15", utc(2026, 1, 14, 23), utc(2026, 1, 15, 23)),
+        # lato: UTC+2
+        ("2026-07-15", utc(2026, 7, 14, 22), utc(2026, 7, 15, 22)),
+        # zmiana na czas letni 29.03.2026: doba ma 23 godziny
+        ("2026-03-29", utc(2026, 3, 28, 23), utc(2026, 3, 29, 22)),
+        # zmiana na czas zimowy 25.10.2026: doba ma 25 godzin
+        ("2026-10-25", utc(2026, 10, 24, 22), utc(2026, 10, 25, 23)),
+    ],
+)
+def test_granice_dnia_z_czasem_letnim(day, start_utc, end_utc):
+    from datetime import date
+
+    from app.services.reports import Period
+
+    d = date.fromisoformat(day)
+    period = Period(d, d)
+    assert period.start_dt == start_utc
+    assert period.end_dt == end_utc
+
+
+async def test_csv_naglowki_kolumn_czasu(client, manager, data):
+    header = rows(await get(client, manager, "export.csv"))[0]
+    assert header[5:7] == ["start (czas polski)", "koniec (czas polski)"]
+    assert header[12] == "odpowiedź: kiedy (czas polski)"

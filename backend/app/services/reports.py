@@ -1,14 +1,16 @@
 """Raporty dla nadleśniczego: podsumowanie okresu i eksport CSV (api.md, sekcja 5).
 
-Okres to dni kalendarzowe w UTC, od `from` 00:00 do końca dnia `to` włącznie. Alarm należy
-do okresu według `started_at`, wydanie według `starts_at`. Liczby czujników (`sensors`) opisują
-stan z chwili zapytania, nie z okresu.
+Okres to dni kalendarzowe czasu polskiego (Europe/Warsaw, z czasem letnim), od `from` 00:00 do
+końca dnia `to` włącznie. Alarm należy do okresu według `started_at`, wydanie według `starts_at`.
+Tygodnie ISO i czasy w CSV też są w czasie polskim; w bazie czas zostaje w UTC. Liczby czujników
+(`sensors`) opisują stan z chwili zapytania, nie z okresu.
 """
 
 import csv
 import io
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,8 @@ from app.services.sensors import as_utc, sensor_statuses
 
 LOW_BATTERY_PCT = 20  # jak na mapie: poniżej 20% na czerwono
 MAX_PERIOD_DAYS = 366
+# nadleśniczy liczy dni po polsku: alarm z 00:30 1 grudnia należy do 1 grudnia, nie do 30 listopada
+TZ = ZoneInfo("Europe/Warsaw")
 
 ALARM_STATUS_PL = {"new": "nowy", "theft": "kradzież", "false_alarm": "fałszywy alarm"}
 SOURCE_PL = {"microphone": "dźwięk", "vibration": "wibracje"}
@@ -28,14 +32,14 @@ CSV_HEADER = [
     "czujnik_id",
     "czujnik",
     "leśnictwo",
-    "start (UTC)",
-    "koniec (UTC)",
+    "start (czas polski)",
+    "koniec (czas polski)",
     "status",
     "pewność %",
     "źródła",
     "powtórzenia",
     "odpowiedź: kto",
-    "odpowiedź: kiedy (UTC)",
+    "odpowiedź: kiedy (czas polski)",
     "komentarz",
     "przewoźnik",
     "liczba kłód",
@@ -50,12 +54,15 @@ class Period:
 
     @property
     def start_dt(self) -> datetime:
-        return datetime.combine(self.start, time.min, UTC)
+        """Północ czasu polskiego w dniu `start`, jako UTC (tak jak w bazie)."""
+        return datetime.combine(self.start, time.min, TZ).astimezone(UTC)
 
     @property
     def end_dt(self) -> datetime:
-        """Początek dnia po `end`, do porównań `< end_dt`."""
-        return datetime.combine(self.end + timedelta(days=1), time.min, UTC)
+        """Północ czasu polskiego dnia po `end`, jako UTC, do porównań `< end_dt`."""
+        return datetime.combine(self.end + timedelta(days=1), time.min, TZ).astimezone(
+            UTC
+        )
 
 
 def check_period(start: date, end: date) -> str | None:
@@ -65,6 +72,11 @@ def check_period(start: date, end: date) -> str | None:
     if (end - start).days + 1 > MAX_PERIOD_DAYS:
         return f"Okres może mieć najwyżej {MAX_PERIOD_DAYS} dni"
     return None
+
+
+def local_day(value: datetime) -> date:
+    """Dzień kalendarzowy czasu polskiego dla czasu z bazy."""
+    return as_utc(value).astimezone(TZ).date()
 
 
 def week_label(day: date) -> str:
@@ -125,7 +137,7 @@ async def summary(
     for sensor_id, started_at, status in alarms:
         row = per_sensor[sensor_id]
         row["alarms"] += 1
-        week = per_week[week_label(as_utc(started_at).date())]
+        week = per_week[week_label(local_day(started_at))]
         week["alarms"] += 1
         if status == "theft":
             row["theft"] += 1
@@ -175,8 +187,9 @@ def _cell(value):
 
 
 def _ts(value: datetime | None) -> str:
+    """Czas z bazy jako czas polski, `RRRR-MM-DD GG:MM:SS` (Excel rozpozna datę)."""
     value = as_utc(value)
-    return value.strftime("%Y-%m-%d %H:%M:%S") if value else ""
+    return value.astimezone(TZ).strftime("%Y-%m-%d %H:%M:%S") if value else ""
 
 
 async def export_csv(
