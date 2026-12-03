@@ -10,6 +10,7 @@ import { InstallButton } from '@/components/InstallButton'
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
 import { ThemeSwitcher } from '@/components/ThemeSwitcher'
 import { clearOffline, isOffline, savedUser, saveUser } from '@/lib/offline'
+import { clearOutbox } from '@/lib/outbox'
 import { disablePush } from '@/lib/push'
 import { resetRoute } from '@/lib/route'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
@@ -117,6 +118,8 @@ function App() {
     void disablePush(getToken())
     setToken(null)
     clearOffline()
+    // the map has warned about what was not sent yet
+    clearOutbox()
     setUser(null)
     setUnchecked(false)
     setChangingPassword(false)

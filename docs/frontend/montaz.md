@@ -80,7 +80,7 @@ Mapa zaczyna od najlepszego miejsca, jakie znamy:
 |---|---|
 | Brak zgody na lokalizację… | użytkownik odmówił. Zgodę przywraca się w przeglądarce: kłódka przy adresie → Uprawnienia → Lokalizacja |
 | Nie udało się ustalić pozycji… | brak sygnału GPS albo wyłączona lokalizacja w telefonie |
-| Szukanie pozycji trwało za długo… | nie ma pozycji po 20 s (np. gęsty las); można spróbować ponownie |
+| Szukanie pozycji trwało za długo… | nie ma pozycji po 20 s, a bez internetu po 60 s (np. gęsty las); można spróbować ponownie |
 | Lokalizacja działa tylko na stronie https | strona otwarta przez `http://` z adresem IP |
 | Ta przeglądarka nie podaje lokalizacji | bardzo stara przeglądarka |
 
@@ -96,7 +96,7 @@ Przeniesienie to ten sam endpoint: ponowny montaż czujnika, który ma już loka
 
 ## Technicznie
 
-- `src/lib/geolocation.ts`: `getPosition()` opakowuje `navigator.geolocation`. Prosi o prawdziwy GPS (`enableHighAccuracy`), zawsze o świeżą pozycję, czeka do 20 s. Błędy zwraca jako kody, a teksty są w `mount.errors.*` (pl/en)
+- `src/lib/geolocation.ts`: `getPosition()` opakowuje `navigator.geolocation`. Prosi o prawdziwy GPS (`enableHighAccuracy`), zawsze o świeżą pozycję, czeka do 20 s (bez internetu do 60 s, zob. [offline.md](offline.md)). Błędy zwraca jako kody, a teksty są w `mount.errors.*` (pl/en)
 - `src/components/MountSensorForm.tsx`: formularz, `MapPage` otwiera go w panelu bocznym. Z `moving` dostaje jeden czujnik, pokazuje jego obecną pozycję i ma przycisk „Zapisz nową pozycję”. Z `near` dostaje środek leśnictwa, od którego startuje mapa do wskazania
 - `src/components/PickLocationMap.tsx`: mała mapa z krzyżykiem; **Tu** oddaje środek mapy
 - `src/lib/map-tiles.ts`: kafelki OpenStreetMap i widok Polski, wspólne dla obu map

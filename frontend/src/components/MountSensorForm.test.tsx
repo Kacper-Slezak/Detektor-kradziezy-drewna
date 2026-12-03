@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setToken } from '@/api/client'
 import type { Sensor } from '@/api/types'
-import { getPosition, PositionFailure } from '@/lib/geolocation'
+import { getPosition, GPS_TIMEOUT_MS, GPS_TIMEOUT_OFFLINE_MS, PositionFailure } from '@/lib/geolocation'
 
 import { MountSensorForm } from './MountSensorForm'
 
@@ -13,6 +13,13 @@ vi.mock('@/lib/geolocation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/geolocation')>()),
   getPosition: vi.fn(),
 }))
+
+// saving goes to the mock, unless a test takes the internet away
+vi.mock('@/api/sensors', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/sensors')>()
+  return { ...original, mountSensor: vi.fn(original.mountSensor) }
+})
+const { mountSensor } = await import('@/api/sensors')
 
 const unmounted: Sensor = {
   id: '70B3D57ED005A1B2',
@@ -39,16 +46,31 @@ const mounted: Sensor = {
   state: 'ok',
 }
 
-function renderForm(sensors: Sensor[] = [unmounted], moving = false, near: { lat: number; lon: number } | null = null) {
+function renderForm(
+  sensors: Sensor[] = [unmounted],
+  moving = false,
+  { offline = false, near = null }: { offline?: boolean; near?: { lat: number; lon: number } | null } = {},
+) {
   const onMounted = vi.fn()
-  render(<MountSensorForm sensors={sensors} onMounted={onMounted} moving={moving} near={near} />)
-  return { user: userEvent.setup(), onMounted }
+  const onQueued = vi.fn()
+  render(
+    <MountSensorForm
+      sensors={sensors}
+      onMounted={onMounted}
+      moving={moving}
+      offline={offline}
+      onQueued={onQueued}
+      near={near}
+    />,
+  )
+  return { user: userEvent.setup(), onMounted, onQueued }
 }
 
 beforeEach(() => {
   // the forester of Dąbrowa
   setToken('mock-3')
-  vi.mocked(getPosition).mockResolvedValue({ lat: 50.061234, lon: 19.951234, accuracy: 8.4 })
+  vi.mocked(getPosition).mockClear().mockResolvedValue({ lat: 50.061234, lon: 19.951234, accuracy: 8.4 })
+  vi.mocked(mountSensor).mockClear()
 })
 
 describe('MountSensorForm', () => {
@@ -147,7 +169,7 @@ describe('MountSensorForm', () => {
 
   describe('pointing on the map', () => {
     it('mounts with a place pointed on the map instead of GPS', async () => {
-      const { user, onMounted } = renderForm([unmounted], false, { lat: 50.062, lon: 19.952 })
+      const { user, onMounted } = renderForm([unmounted], false, { near: { lat: 50.062, lon: 19.952 } })
       await user.type(screen.getByLabelText('Nazwa'), 'Skład przy brzozach')
 
       await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
@@ -166,7 +188,7 @@ describe('MountSensorForm', () => {
     })
 
     it('starts the map where the moved sensor stands now', async () => {
-      const { user, onMounted } = renderForm([mounted], true, { lat: 50.062, lon: 19.952 })
+      const { user, onMounted } = renderForm([mounted], true, { near: { lat: 50.062, lon: 19.952 } })
 
       await user.click(screen.getByRole('button', { name: 'Wskaż na mapie' }))
       await user.click(screen.getByRole('button', { name: 'Tu' }))
@@ -200,5 +222,43 @@ describe('MountSensorForm', () => {
       expect(screen.getByText('50.06123, 19.95123 · ±8 m')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Wskaż na mapie' })).toBeInTheDocument()
     })
+  })
+
+  it('gives the GPS the usual time when there is internet', async () => {
+    const { user } = renderForm()
+
+    await user.click(screen.getByRole('button', { name: 'Pobierz pozycję' }))
+
+    expect(getPosition).toHaveBeenCalledWith(GPS_TIMEOUT_MS)
+    expect(screen.queryByText(/Brak internetu/)).not.toBeInTheDocument()
+  })
+})
+
+describe('MountSensorForm without the internet', () => {
+  it('gives the GPS more time and says the change will wait on the phone', async () => {
+    const { user } = renderForm([unmounted], false, { offline: true })
+
+    expect(screen.getByText(/^Brak internetu: zapis zostanie w telefonie/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Pobierz pozycję' }))
+
+    expect(getPosition).toHaveBeenCalledWith(GPS_TIMEOUT_OFFLINE_MS)
+  })
+
+  it('hands the mount to the page to keep when the server does not answer', async () => {
+    vi.mocked(mountSensor).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const { user, onMounted, onQueued } = renderForm()
+
+    await user.type(screen.getByLabelText('Nazwa'), 'Skład przy brzozach')
+    await user.click(screen.getByRole('button', { name: 'Pobierz pozycję' }))
+    await user.click(await screen.findByRole('button', { name: 'Zapisz' }))
+
+    await vi.waitFor(() => expect(onQueued).toHaveBeenCalledOnce())
+    expect(onQueued).toHaveBeenCalledWith('70B3D57ED005A1B2', {
+      name: 'Skład przy brzozach',
+      lat: 50.061234,
+      lon: 19.951234,
+    })
+    expect(onMounted).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

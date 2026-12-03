@@ -5,12 +5,13 @@ import { cn } from 'cn'
 
 import { ApiError } from '@/api/client'
 import { mountSensor } from '@/api/sensors'
-import type { Sensor } from '@/api/types'
+import type { Sensor, SensorMount } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PickLocationMap } from '@/components/PickLocationMap'
-import { getPosition, PositionFailure } from '@/lib/geolocation'
+import { getPosition, GPS_TIMEOUT_MS, GPS_TIMEOUT_OFFLINE_MS, PositionFailure } from '@/lib/geolocation'
+import { isOffline } from '@/lib/offline'
 import { SELECT_CLASS } from '@/lib/select'
 
 // big enough to hit with a thumb in the forest
@@ -32,12 +33,24 @@ interface MountSensorFormProps {
   onMounted: (sensor: Sensor) => void
   // moving one sensor that is already mounted: the new location overwrites the old one
   moving?: boolean
+  // the map shows saved data: no server now, so the GPS gets more time and a note says
+  // the change will wait on the phone
+  offline?: boolean
+  // no answer from the server when saving: the page keeps the change and sends it later
+  onQueued?: (sensorId: string, mount: SensorMount) => void
   // where the map for pointing starts when there is no better place, e.g. the middle of the range
   near?: { lat: number; lon: number } | null
 }
 
 // The forester stands by the timber stack, picks the sensor, names it and takes the phone's location
-export function MountSensorForm({ sensors, onMounted, moving = false, near = null }: MountSensorFormProps) {
+export function MountSensorForm({
+  sensors,
+  onMounted,
+  moving = false,
+  offline = false,
+  onQueued,
+  near = null,
+}: MountSensorFormProps) {
   const { t } = useTranslation()
   const ids = { sensor: useId(), name: useId(), hint: useId() }
   // with a single sensor to mount there is nothing to choose
@@ -71,7 +84,7 @@ export function MountSensorForm({ sensors, onMounted, moving = false, near = nul
     setLocating(true)
     setError(null)
     try {
-      setPosition(await getPosition())
+      setPosition(await getPosition(offline || !navigator.onLine ? GPS_TIMEOUT_OFFLINE_MS : GPS_TIMEOUT_MS))
     } catch (err) {
       setError(t(`mount.errors.${err instanceof PositionFailure ? err.reason : 'unavailable'}`))
     } finally {
@@ -84,12 +97,21 @@ export function MountSensorForm({ sensors, onMounted, moving = false, near = nul
     if (!sensorId || !name.trim() || !position) return
     setSaving(true)
     setError(null)
+    const mount: SensorMount = { name: name.trim(), lat: position.lat, lon: position.lon }
+    let saved: Sensor
     try {
-      onMounted(await mountSensor(sensorId, { name: name.trim(), lat: position.lat, lon: position.lon }))
+      saved = await mountSensor(sensorId, mount)
     } catch (err) {
+      if (onQueued && isOffline(err)) {
+        onQueued(sensorId, mount)
+        return
+      }
       setError(err instanceof ApiError ? err.message : t('errors.network'))
       setSaving(false)
+      return
     }
+    // outside the try: once the server has it, nothing may put it in the queue again
+    onMounted(saved)
   }
 
   return (
@@ -171,6 +193,10 @@ export function MountSensorForm({ sensors, onMounted, moving = false, near = nul
           </>
         )}
       </div>
+
+      {offline && onQueued && (
+        <p className="rounded-lg bg-amber-500/10 p-2 text-sm text-amber-800 dark:text-amber-300">{t('mount.offlineHint')}</p>
+      )}
 
       {error && (
         <p role="alert" className="text-destructive">
