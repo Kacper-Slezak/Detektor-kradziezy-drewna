@@ -150,7 +150,7 @@ export function ReportsPage({ title = false, onOpenSensor }: ReportsPageProps) {
               {downloadError}
             </p>
           )}
-          <p className="text-xs text-muted-foreground">{t('reports.utcNote')}</p>
+          <p className="text-xs text-muted-foreground">{t('reports.periodNote')}</p>
         </section>
 
         {error && !problem && (

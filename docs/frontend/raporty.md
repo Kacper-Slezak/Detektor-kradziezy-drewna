@@ -14,7 +14,7 @@ Podsumowanie wybranego okresu dla nadleśniczego: ile było alarmów i wydań, k
 
 - szybki wybór: **7 dni**, **30 dni** (domyślnie), **Ten miesiąc**, **Ten kwartał**, **Ten rok**. Każdy kończy się dzisiaj
 - albo własny okres w polach **Od** i **Do**. Wtedy żaden szybki przycisk nie jest zaznaczony
-- oba dni wliczają się do okresu. Backend liczy dni w UTC, o czym mówi podpis pod datami
+- oba dni wliczają się do okresu. Backend liczy dni w czasie polskim (alarm z 00:30 1 grudnia należy do 1 grudnia), o czym mówi podpis pod datami
 - zanim zapytanie pójdzie do backendu, strona sprawdza okres: puste pole („Wybierz obie daty.”), **Do** przed **Od** albo ponad 366 dni. Wtedy pokazuje komunikat i niczego nie wysyła
 - przy zmianie okresu stare liczby zostają, ale są przyciemnione, dopóki nie przyjdą nowe
 

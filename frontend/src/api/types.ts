@@ -149,7 +149,7 @@ export interface ReleaseFilters {
 
 // Types from section 5. Raporty (district manager and admin)
 
-// whole days in UTC, both included, RRRR-MM-DD; at most 366 days
+// whole days in Polish time (Europe/Warsaw), both included, RRRR-MM-DD; at most 366 days
 export interface ReportPeriod {
   from: string
   to: string

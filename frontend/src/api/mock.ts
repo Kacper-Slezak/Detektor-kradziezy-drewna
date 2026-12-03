@@ -904,6 +904,27 @@ function reportPeriod(token: string | null, { from, to }: ReportPeriod) {
   return { start, end: end + DAY_MS }
 }
 
+// The backend counts report days in Polish time (Europe/Warsaw, with summer time):
+// an alarm at 00:30 on 1 December belongs to 1 December, although in UTC it is still 30 November
+const polishDayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' })
+const polishTimeFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Warsaw',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+// RRRR-MM-DD on the Polish calendar
+const polishDay = (iso: string) => polishDayFormat.format(new Date(iso))
+// RRRR-MM-DD GG:MM:SS in Polish time, like the backend's CSV
+const polishTime = (iso: string) => polishTimeFormat.format(new Date(iso))
+const inReportPeriod = ({ from, to }: ReportPeriod, iso: string) => {
+  const day = polishDay(iso)
+  return day >= from && day <= to
+}
+
 // ISO week of a moment, e.g. "2026-W42"; 1 January 2027 is "2026-W53"
 function isoWeek(time: number): string {
   const date = new Date(time)
@@ -918,7 +939,7 @@ function isoWeek(time: number): string {
 export async function mockReportSummary(token: string | null, period: ReportPeriod): Promise<ReportSummary> {
   await delay()
   const { start, end } = reportPeriod(token, period)
-  const inPeriod = (iso: string) => Date.parse(iso) >= start && Date.parse(iso) < end
+  const inPeriod = (iso: string) => inReportPeriod(period, iso)
   const periodAlarms = alarms.filter((a) => inPeriod(a.detected_at))
   const periodReleases = releases.filter((r) => inPeriod(r.starts_at))
   const mounted = sensors.filter((s) => s.lat !== null && s.lon !== null && !s.archived_at)
@@ -944,7 +965,7 @@ export async function mockReportSummary(token: string | null, period: ReportPeri
     if (weeks.at(-1)?.week !== week) weeks.push({ week, alarms: 0, theft: 0 })
   }
   for (const alarm of periodAlarms) {
-    const row = weeks.find((w) => w.week === isoWeek(Date.parse(alarm.detected_at)))!
+    const row = weeks.find((w) => w.week === isoWeek(Date.parse(`${polishDay(alarm.detected_at)}T00:00:00Z`)))!
     row.alarms += 1
     if (alarm.status === 'theft') row.theft += 1
   }
@@ -971,17 +992,17 @@ export async function mockReportSummary(token: string | null, period: ReportPeri
 // a shorter CSV than the backend's (fewer columns), enough to see the download work
 export async function mockReportCsv(token: string | null, period: ReportPeriod): Promise<Blob> {
   await delay()
-  const { start, end } = reportPeriod(token, period)
-  const inPeriod = (iso: string) => Date.parse(iso) >= start && Date.parse(iso) < end
+  reportPeriod(token, period)
+  const inPeriod = (iso: string) => inReportPeriod(period, iso)
   const cell = (value: string | number | null) => (value === null ? '' : String(value).replaceAll(';', ','))
   const rows = [
-    ['typ', 'id', 'czujnik_id', 'czujnik', 'start (UTC)', 'status'],
+    ['typ', 'id', 'czujnik_id', 'czujnik', 'start (czas polski)', 'status'],
     ...alarms
       .filter((a) => inPeriod(a.detected_at))
-      .map((a) => ['alarm', a.id, a.sensor.id, a.sensor.name, a.detected_at, a.status]),
+      .map((a) => ['alarm', a.id, a.sensor.id, a.sensor.name, polishTime(a.detected_at), a.status]),
     ...releases
       .filter((r) => inPeriod(r.starts_at))
-      .map((r) => ['wydanie', r.id, r.sensor_id, sensors.find((s) => s.id === r.sensor_id)?.name ?? null, r.starts_at, '']),
+      .map((r) => ['wydanie', r.id, r.sensor_id, sensors.find((s) => s.id === r.sensor_id)?.name ?? null, polishTime(r.starts_at), '']),
   ]
   const text = rows.map((row) => row.map(cell).join(';')).join('\r\n')
   return new Blob(['﻿' + text + '\r\n'], { type: 'text/csv;charset=utf-8' })

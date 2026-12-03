@@ -472,7 +472,7 @@
       "order": "The “To” date cannot be before “From”.",
       "tooLong": "The period can be at most {{days}} days."
     },
-    "utcNote": "Days are counted in UTC, both included. The sensor state is for now, not for the period.",
+    "periodNote": "Days are counted in Polish time, both included. The sensor state is for now, not for the period.",
     "alarms": "Alarms",
     "alarmsDetail": "theft {{theft}} · false {{falseAlarm}} · unanswered {{unanswered}}",
     "releases": "Timber releases",

@@ -468,7 +468,7 @@
       "order": "Data „Do” nie może być wcześniejsza niż „Od”.",
       "tooLong": "Okres może mieć najwyżej {{days}} dni."
     },
-    "utcNote": "Dni liczone są w czasie UTC, oba włącznie. Stan czujników jest na teraz, nie na okres.",
+    "periodNote": "Dni liczone są w czasie polskim, oba włącznie. Stan czujników jest na teraz, nie na okres.",
     "alarms": "Alarmy",
     "alarmsDetail": "kradzież {{theft}} · fałszywe {{falseAlarm}} · bez odpowiedzi {{unanswered}}",
     "releases": "Wydania drewna",
