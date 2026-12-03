@@ -17,6 +17,7 @@ import { ThemeSwitcher } from '@/components/ThemeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { REFRESH_MS } from '@/lib/refresh'
+import { isOffline, savedSensors, saveSensors } from '@/lib/offline'
 import { goTo, parseRoute, type Route } from '@/lib/route'
 import { formatDateTime, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
 import { AlarmsPage } from '@/pages/AlarmsPage'
@@ -44,6 +45,8 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const { t, i18n } = useTranslation()
   const [sensors, setSensors] = useState<Sensor[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // no internet: when the sensors on the map came from the server last (ISO), else null
+  const [dataFrom, setDataFrom] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   // the view comes from the address, so a push can open a given alarm
   const [route, setRoute] = useState<Route>(() => parseRoute())
@@ -80,10 +83,22 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           if (cancelled) return
           setSensors(loaded)
           setError(null)
+          setDataFrom(null)
+          // for the next time there is no internet
+          saveSensors(user.login, loaded)
         })
         .catch((err) => {
+          if (cancelled) return
+          // no internet: the last list from the phone, saved at every load, so it is the newest
+          const saved = isOffline(err) ? savedSensors(user.login) : null
+          if (saved) {
+            setSensors((current) => current ?? saved.sensors)
+            setDataFrom(saved.at)
+            setError(null)
+            return
+          }
           // a failed refresh keeps the last pins on the map
-          if (!cancelled) setError(err instanceof ApiError ? err.message : t('errors.network'))
+          setError(err instanceof ApiError ? err.message : t('errors.network'))
         })
     }
     load()
@@ -92,7 +107,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
       cancelled = true
       clearInterval(timer)
     }
-  }, [sensorsKey, t])
+  }, [sensorsKey, t, user.login])
 
   const mounted = (sensors ?? []).filter((s) => s.lat !== null)
   // the sensor from the address (/sensors/<id>, a push about it); not on the map when it was
@@ -272,6 +287,14 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
             {notice && (
               <p role="status" className="rounded-lg bg-card px-3 py-2 text-sm shadow ring-1 ring-foreground/10">
                 {notice}
+              </p>
+            )}
+            {dataFrom && (
+              <p
+                role="status"
+                className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900 shadow ring-1 ring-amber-600/30 dark:bg-amber-950 dark:text-amber-200"
+              >
+                {t('map.offline', { time: formatDateTime(dataFrom, i18n.language) })}
               </p>
             )}
             {error && (

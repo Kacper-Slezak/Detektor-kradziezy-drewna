@@ -218,6 +218,7 @@
     "menu": "Menu",
     "legend": "Legenda",
     "noSensors": "Brak zamontowanych czujników",
+    "offline": "Brak internetu. Dane z {{time}}.",
     "sensorNotFound": "Czujnika {{id}} nie ma na mapie: jest niezamontowany albo zarchiwizowany.",
     "unmounted_one": "{{count}} czujnik czeka na montaż",
     "unmounted_few": "{{count}} czujniki czekają na montaż",

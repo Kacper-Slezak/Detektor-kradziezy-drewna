@@ -218,6 +218,7 @@
     "menu": "Menu",
     "legend": "Legend",
     "noSensors": "No mounted sensors",
+    "offline": "No internet. Data from {{time}}.",
     "sensorNotFound": "Sensor {{id}} is not on the map: it is not mounted or it is archived.",
     "unmounted_one": "{{count}} sensor waiting to be mounted",
     "unmounted_other": "{{count}} sensors waiting to be mounted",

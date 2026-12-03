@@ -5,6 +5,7 @@
 | [koncepcja.md](koncepcja.md) | Co robi aplikacja, widoki, stack |
 | [docker.md](docker.md) | Serwis, komendy, proxy `/api`, typowe problemy |
 | [pwa.md](pwa.md) | Instalacja na Androidzie, ikony, aktualizacje, test na telefonie |
+| [offline.md](offline.md) | Aplikacja bez internetu: zapamiętany użytkownik i ostatnia lista czujników, żółty pasek z godziną danych |
 | [mapa.md](mapa.md) | Mapa czujników leśniczego i nadleśniczego (pinezki, legenda, adres czujnika, odświeżanie) |
 | [alarmy.md](alarmy.md) | Lista alarmów (filtr statusu, manipulacja przy czujniku) |
 | [montaz.md](montaz.md) | Montaż czujnika przez leśniczego (nazwa, pozycja z GPS albo wskazana na mapie, przeniesienie, test na telefonie) |
