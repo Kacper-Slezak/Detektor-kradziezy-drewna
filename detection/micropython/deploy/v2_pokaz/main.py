@@ -5,8 +5,12 @@ import usocket as socket
 import time
 import ubinascii
 import struct
-import pycom
 import gc
+
+try:
+    import pycom
+except ImportError:
+    pycom = None
 
 try:
     pycom.heartbeat(False)
@@ -19,9 +23,9 @@ API_URL = "http://srv18.mikr.us:20376"
 DEVICE_ID = "70B3D57ED00D0009"
 INGEST_KEY = ""
 
-PIN_MIKROFON_ID = "P19"
-PIN_MIKROFON_ADC_ID = "P16"
-PIN_DRGANIA_ID = "P20"
+PIN_MIKROFON_ID = 32
+PIN_MIKROFON_ADC_ID = 39
+PIN_DRGANIA_ID = 33
 CZAS_SNU_SZTYWNEGO_MS = 600000
 FIRMWARE_VER = 3
 
@@ -148,11 +152,10 @@ def nagraj_audio(pin_id=PIN_MIKROFON_ADC_ID, czas_s=CZAS_NAGRANIA_S,
     gc.collect()
     nb = (czas_s * fs_hz) // blok_probek
     okres = 1000000 // fs_hz
-    try:
-        adc = ADC(bits=12)
-    except TypeError:
-        adc = ADC(0)
-    apin = adc.channel(pin=pin_id, attn=ADC.ATTN_11DB)
+    adc = ADC(Pin(pin_id))
+    adc.atten(ADC.ATTN_11DB)
+    adc.width(ADC.WIDTH_12BIT)
+    apin = adc.read
     buf = bytearray(blok_probek * 2)
     for _ in range(nb):
         tn = time.ticks_us()
@@ -691,7 +694,7 @@ def score(vec, model):
 
 V2_T_HIGH = 2.0175
 V2_T_SUSP = -1.0763
-V2_TRYB_POKAZ = True           # True for the corridor demo: short confirm and lock-out
+V2_TRYB_POKAZ = False           # True for the corridor demo: short confirm and lock-out
 V2_CONFIRM_SLEEP_MS = 15000 if V2_TRYB_POKAZ else 120000   # 2nd look: machine still there?
 V2_PO_ALARMIE_MS = 60000 if V2_TRYB_POKAZ else CZAS_SNU_SZTYWNEGO_MS
 V2_NVS_KEY = "v2_conf"
@@ -966,4 +969,41 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    print("Detection test started")
+
+    while True:
+        gc.collect()
+        print("\nFree RAM:", gc.mem_free(), "bytes")
+        print("Recording and analyzing...")
+
+        start = time.ticks_ms()
+
+        try:
+            alarm, event_type, confidence = analizuj_sygnaly(True, False)
+
+            logit = V2_OSTATNI[0]
+            suspicious = V2_OSTATNI[1]
+
+            if alarm:
+                result = "ENGINE"
+            elif suspicious:
+                result = "SUSPICIOUS"
+            else:
+                result = "BACKGROUND"
+
+            print("----------------------------")
+            print("Result:", result)
+            print("Alarm:", alarm)
+            print("Confidence:", confidence)
+            print("Logit:", logit)
+            print("Suspicious:", suspicious)
+            print("Duration:", time.ticks_diff(time.ticks_ms(), start), "ms")
+            print("----------------------------")
+
+        except Exception as e:
+            print("Detection error:", e)
+            break
+
+        gc.collect()
+        time.sleep(2)
+    
