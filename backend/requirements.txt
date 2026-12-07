@@ -2,10 +2,16 @@
 fastapi
 uvicorn[standard]
 pydantic-settings
+cryptography
+# strefa Europe/Warsaw dla raportów, gdy obraz nie ma systemowej bazy stref (python:slim)
+tzdata
 
 # --- Logowanie ---
 argon2-cffi
 pyjwt
+
+# --- Web Push (VAPID, RFC 8292; szyfrowanie wiadomości RFC 8291) ---
+pywebpush
 
 # --- Baza (PostgreSQL / TimescaleDB) ---
 sqlalchemy[asyncio]

@@ -96,7 +96,7 @@ async def test_nieznany_czujnik_404(client):
 
 
 async def test_bledna_ramka_422(client, session_maker):
-    r = await post(client, "21002A0101570028B440")
+    r = await post(client, "41002A0101570028B440")  # wersja 4 nie istnieje
     assert r.status_code == 422
     assert "wersja" in r.json()["detail"]
     assert await count(session_maker, Message) == 0
@@ -113,6 +113,17 @@ async def test_wyciszony_czujnik_bez_alarmu(client, session_maker):
     assert r.json()["muted"] is True
     assert await count(session_maker, Message) == 1
     assert await count(session_maker, Alarm) == 0
+
+
+async def test_ramka_w_chwili_konca_wydania_tworzy_alarm(client, session_maker):
+    # koniec wydania rozłącznie: starts_at <= t < ends_at
+    async with session_maker() as s:
+        s.add(Release(sensor_id=SENSOR_ID, starts_at=T0 - timedelta(hours=1), ends_at=T0))
+        await s.commit()
+
+    r = await post(client, ALARM)
+    assert r.json()["muted"] is False
+    assert await count(session_maker, Alarm) == 1
 
 
 async def test_wylaczony_czujnik_bez_alarmu(client, session_maker):

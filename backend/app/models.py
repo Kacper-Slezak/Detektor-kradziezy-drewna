@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -52,12 +53,19 @@ class User(Base):
 
 
 class PushSubscription(Base):
-    """Token FCM urządzenia użytkownika do powiadomień o alarmach."""
+    """Subskrypcja Web Push (VAPID) przeglądarki użytkownika, do powiadomień o alarmach.
+
+    Pola jak w `PushSubscription.toJSON()` z przeglądarki: `endpoint` i `keys.p256dh`, `keys.auth`.
+    """
 
     __tablename__ = "push_subscriptions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    fcm_token: Mapped[str] = mapped_column(String(255), unique=True)
+    # adres usługi push przeglądarki (FCM, Mozilla, Apple); długość nieustalona w standardzie
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    # klucz publiczny ECDH P-256 (87 zn.) i sekret uwierzytelniający (22 zn.), base64url
+    p256dh: Mapped[str] = mapped_column(String(100))
+    auth: Mapped[str] = mapped_column(String(50))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     device_label: Mapped[str | None] = mapped_column(String(100))
 
@@ -76,6 +84,15 @@ class Sensor(Base):
     battery_pct: Mapped[int | None]
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_counter: Mapped[int | None]
+    # największy boot_id z przyjętego BOOT (wersja 2); None = czujnik nie używa boot_id
+    last_boot_id: Mapped[int | None]
+    # push już poszedł; kasowane, gdy bateria wróci powyżej progu / przyjdzie ramka
+    low_battery_notified: Mapped[bool] = mapped_column(default=False)
+    silent_notified: Mapped[bool] = mapped_column(default=False)
+    # archiwizacja = wycofanie na stałe (bez powrotu); historia zostaje, ramki są odrzucane
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(50))  # login admina
+    archive_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class Release(Base):
@@ -91,6 +108,8 @@ class Release(Base):
     log_count: Mapped[int | None]
     comment: Mapped[str | None] = mapped_column(String(500))
     created_by: Mapped[str | None] = mapped_column(String(50))  # login leśniczego
+    # push „wyciszenie się skończyło” już obsłużony (wysłany albo zbędny)
+    end_notified: Mapped[bool] = mapped_column(default=False)
 
 
 class Message(Base):
@@ -130,3 +149,8 @@ class Alarm(Base):
     # pozycja z telefonu leśniczego przy odpowiedzi (dowód obecności, nie jest sprawdzana)
     response_lat: Mapped[float | None]
     response_lon: Mapped[float | None]
+
+    @property
+    def possible_tampering(self) -> bool:
+        """Same wibracje bez dźwięku: raczej ktoś przy czujniku niż kradzież."""
+        return self.sources == ["vibration"]
