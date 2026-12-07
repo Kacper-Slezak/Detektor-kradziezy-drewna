@@ -228,3 +228,181 @@ class DemoFirmwareTest(FirmwareTest):
         finally:
             m.analizuj_sygnaly = real
         self.assertEqual(self.nvs[m.V2_NVS_TLO], 100000 - 70)
+
+
+def load_esp32_main(path, name='fw_esp32'):
+    """Load a generic-ESP32 main.py (firmware/main4.py style) with mocked machine/esp32/network."""
+    import importlib.util
+    import sys
+    import time as _time
+    import types
+
+    class Pin:
+        IN, OUT = 0, 1
+
+        def __init__(self, *a, **k):
+            self.v = 0
+
+        def value(self, *a):
+            return self.v
+
+    class I2S:
+        RX, STEREO = 0, 3
+
+        def __init__(self, *a, **k):
+            pass
+
+    class NVS:
+        def __init__(self, ns):
+            self.d = {}
+
+        def get_i32(self, k):
+            if k not in self.d:
+                raise OSError(k)
+            return self.d[k]
+
+        def set_i32(self, k, v):
+            self.d[k] = v
+
+        def commit(self):
+            pass
+
+    machine = types.ModuleType('machine')
+    machine.Pin, machine.I2S, machine.ADC = Pin, I2S, object
+    esp32 = types.ModuleType('esp32')
+    esp32.NVS = NVS
+    network = types.ModuleType('network')
+    network.WLAN, network.STA_IF = object, 0
+    for nm, fn in (('ticks_ms', lambda: int(_time.monotonic() * 1000)),
+                   ('ticks_us', lambda: int(_time.monotonic() * 1e6)),
+                   ('ticks_diff', lambda a, b: a - b), ('ticks_add', lambda a, b: a + b),
+                   ('sleep_ms', lambda ms: None)):
+        if not hasattr(_time, nm):
+            setattr(_time, nm, fn)
+    sys.modules.update(machine=machine, esp32=esp32, network=network)
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Esp32DemoFirmwareTest(FirmwareTest):
+    """deploy/v2_pokaz_esp32/main.py: main4.py transport (Wi-Fi, V3, AES) + demo detector."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        from pathlib import Path
+        import firmware_runner
+        here = Path(__file__).resolve().parent
+        cls.path = here.parent / 'deploy' / 'v2_pokaz_esp32' / 'main.py'
+        cls.mod = load_esp32_main(cls.path)
+        cls.run_fw = staticmethod(firmware_runner.run_session)
+        cls.model = json.loads((here / 'model_pokaz.json').read_text())
+
+    def setUp(self):
+        m = self.mod
+        m.V2_TLO[0] = None
+        m.CZUJNIK_DRGAN = False
+        m.pin_vib = None
+
+    def test_no_credentials_from_main4(self):
+        import re
+        from pathlib import Path
+        src = (Path(__file__).resolve().parents[3] / 'firmware' / 'main4.py').read_text()
+        out = self.path.read_text()
+        for k in ('WIFI_HASLO', 'INGEST_KEY', 'AES_KEY'):
+            v = re.search(r'(?m)^%s = (.*)$' % k, src).group(1).strip()
+            if len(v) > 4:
+                self.assertNotIn(v, out, k)
+
+    def test_i2s_to_12bit_codes(self):
+        m = self.mod
+        rng = np.random.default_rng(3)
+        s16 = rng.integers(-40000, 40000, 16000).clip(-32768, 32767)     # (16000,) 1 s at 16 kHz
+        frames = np.zeros((16000, 4), dtype='<i2')                       # (L32, R32) as int16 halves
+        frames[:, 1] = s16                                               # left channel, upper 16 bits
+        raw = frames.tobytes()
+
+        class FakeI2S:
+            RX, STEREO = 0, 3
+
+            def __init__(self, *a, **k):
+                self.pos = 0
+
+            def readinto(self, view):
+                n = min(len(view), len(raw) - self.pos)
+                view[:n] = raw[self.pos:self.pos + n]
+                self.pos += n
+                return n
+
+            def deinit(self):
+                pass
+        real, m.I2S = m.I2S, FakeI2S
+        try:
+            blk = bytes(next(m._nagraj_i2s(1, 4000)))
+        finally:
+            m.I2S = real
+        got = np.frombuffer(blk, '<u2')                                  # (4000,)
+        want = np.clip((s16[::4] >> m.I2S_PRZESUNIECIE) + 2048, 0, 4095)
+        np.testing.assert_array_equal(got, want)
+
+    def test_vibration_optional(self):
+        m = self.mod
+
+        class P:
+            def value(self):
+                return 1
+        m.pin_vib = P()
+        self.assertFalse(m._vib_teraz())                 # sensor disabled: pin ignored
+        m.CZUJNIK_DRGAN = True
+        self.assertTrue(m._vib_teraz())
+
+    def test_decision(self):
+        m = self.mod
+        ts, th = m._v2_progi()
+        lo, mid, hi = ts - 1.0, (ts + th) / 2, th + 0.5
+        self.assertFalse(m.v2_decyzja(lo, True, True)[0])     # vibration alone never alarms
+        self.assertFalse(m.v2_decyzja(mid, False, False)[0])  # one suspicious session: wait
+        self.assertTrue(m.v2_decyzja(mid, False, True)[0])    # two in a row: alarm on sound alone
+        self.assertTrue(m.v2_decyzja(mid, True, False)[0])    # vibration confirms at once
+        self.assertTrue(m.v2_decyzja(hi, False, False)[0])
+        self.assertGreater(m.v2_decyzja(mid, True, False)[2], m.v2_decyzja(mid, False, True)[2])
+
+    def test_end_to_end_alarm_frame(self):
+        """Power-on: calibration on a quiet room, then an engine -> ALARM frame the backend decodes."""
+        import importlib.util
+        from pathlib import Path
+        dec_path = Path(__file__).resolve().parents[3] / 'backend' / 'app' / 'protocol' / 'decoder.py'
+        spec = importlib.util.spec_from_file_location('be_decoder', str(dec_path))
+        dec = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dec)
+        m = self.mod
+        import firmware_runner
+        sessions = [_session(7, 'noise'), _session(6, 'engine'), _session(6, 'engine')]
+        sent = []
+
+        def fake_rec(*a, **k):
+            if not sessions:
+                raise KeyboardInterrupt                   # stop the endless loop
+            for b in firmware_runner.adc_blocks(sessions.pop(0)):
+                yield b
+        saved = (m.nagraj_audio, m.wyslij_bezpiecznie, m.V2_PO_ALARMIE_MS)
+        m.nagraj_audio = fake_rec
+        m.wyslij_bezpiecznie = lambda ramka, info=None: sent.append((bytes(ramka), info)) or True
+        m.V2_PO_ALARMIE_MS = 0
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                m.main()
+        finally:
+            m.nagraj_audio, m.wyslij_bezpiecznie, m.V2_PO_ALARMIE_MS = saved
+        frames = [dec.decode(r) for r, _ in sent]
+        kinds = [f.header.msg_type.name for f in frames]
+        self.assertEqual(kinds[0], 'BOOT')
+        self.assertIn('ALARM', kinds)
+        a = frames[kinds.index('ALARM')]
+        self.assertEqual(a.header.version, 3)
+        self.assertEqual(a.sources, ['microphone'])                  # no vibration sensor
+        self.assertGreater(a.confidence, 50)
+        self.assertTrue(m.V2_TLO[0] is not None)
+        self.assertEqual(len(m.przygotuj_payload_bytes(sent[kinds.index('ALARM')][0])), 16)  # AES block

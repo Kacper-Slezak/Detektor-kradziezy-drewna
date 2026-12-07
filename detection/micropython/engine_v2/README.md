@@ -46,6 +46,21 @@ All features are ratios or correlations, so the microphone gain does not change 
 | `fsd50k_extract.py` | extracts the held-out FSD50K clips from the split archive |
 | `test_v2_device.py` | parity (device code vs numpy, 1e-4), gain invariance, `main.py` logit parity, wake state machine |
 
+## Demo firmware for a generic ESP32
+
+`TG_VARIANT=pokaz_esp32 ../.venv/bin/python build_main.py` writes `deploy/v2_pokaz_esp32/main.py`
+for MicroPython 1.29 on a generic ESP32. It takes the transport from `firmware/main4.py`
+(Wi-Fi, protocol V3, AES-128, NVS `boot_id`, heartbeat) and adds the demo model.
+
+- It listens continuously in 10 s sessions. There is no deep sleep and no wake pin.
+- The first session after power-on measures the room background.
+- It alarms on sound alone: a high logit, or two suspicious sessions in a row.
+- The vibration sensor is optional (`CZUJNIK_DRGAN`). With it, a suspicious sound plus vibration
+  alarms at once. Vibration without a suspicious sound never alarms.
+- Microphone: INMP441 over I2S (`MIKROFON = "I2S"`) or analog on `PIN_MIC_ADC` (`MIKROFON = "ADC"`).
+- Credentials are placeholders. Fill in `WIFI_SSID`, `WIFI_HASLO`, `INGEST_KEY` and `AES_KEY`
+  (the server's `FRAME_AES_KEY`) before flashing, and do not commit them.
+
 ## Reproduce
 
 Python 3.12 and numpy only.
