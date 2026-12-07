@@ -12,12 +12,12 @@ import gc
 import math
 from array import array
 
-WIFI_SSID = "TWOJE_SSID"
-WIFI_HASLO = "TWOJE_HASLO"
+WIFI_SSID = 'ASUS_DAMIAN 1869'
+WIFI_HASLO = '12345678'
 DEVICE_ID = '70B3D57ED00D0009'
-INGEST_KEY = ""
+INGEST_KEY = 'vpjq97P5BP5bbGIJavWND5Sb1kiUW-jcJ3PzYoEVQXE'
 USE_AES = True
-AES_KEY = "00000000000000000000000000000000"
+AES_KEY = 'cbc4203c4a03f9481ef098d02d3113c8'
 API_URL = "http://srv18.mikr.us:20376"
 PIN_VIB_GPIO = 38
 PIN_I2S_SCK = 26
@@ -28,7 +28,7 @@ PIN_I2S_SD = 34
 MIKROFON = "I2S"          # "I2S": INMP441 (pins above); "ADC": analog microphone on PIN_MIC_ADC
 PIN_MIC_ADC = 39          # analog output of the microphone (only for MIKROFON = "ADC")
 I2S_PRZESUNIECIE = 4      # I2S: 16-bit sample >> this -> 12-bit code; lower = more gain
-CZUJNIK_DRGAN = False     # True only with a vibration sensor on PIN_VIB_GPIO (GPIO 34-39 have
+CZUJNIK_DRGAN = True     # True only with a vibration sensor on PIN_VIB_GPIO (GPIO 34-39 have
                           # no internal pull-down, an unconnected pin floats and reads random 1s)
 KALIBRACJA_TLA = True     # first 10 s after power-on: quiet room, sets the background level
 
@@ -1017,6 +1017,7 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
     V2_OSTATNI[0] = lg
     V2_OSTATNI[1] = susp
     hi = th if prog is None else prog
+    vib_aktywny = vib_aktywny or V2_DRGANIA[0]
     czy = lg >= hi or (vib_aktywny and susp)
     conf = int(round(100.0 * _v2_sig(lg)))
     if vib_aktywny and czy:
@@ -1132,4 +1133,43 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    print("Detection test started")
+
+    while True:
+        gc.collect()
+        print("\nFree RAM:", gc.mem_free(), "bytes")
+        print("Recording and analyzing...")
+
+        start = time.ticks_ms()
+
+        try:
+            vib = pin_vib is not None and pin_vib.value() == 1
+            print("Vibration:", vib)
+
+            alarm, event_type, confidence = analizuj_sygnaly(True, vib)
+
+            logit = V2_OSTATNI[0]
+            suspicious = V2_OSTATNI[1]
+
+            if alarm:
+                result = "ENGINE"
+            elif suspicious:
+                result = "SUSPICIOUS"
+            else:
+                result = "BACKGROUND"
+
+            print("----------------------------")
+            print("Result:", result)
+            print("Alarm:", alarm)
+            print("Confidence:", confidence)
+            print("Logit:", logit)
+            print("Suspicious:", suspicious)
+            print("Duration:", time.ticks_diff(time.ticks_ms(), start), "ms")
+            print("----------------------------")
+
+        except Exception as e:
+            print("Detection error:", e)
+            break
+
+        gc.collect()
+        time.sleep(2)
