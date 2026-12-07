@@ -11,31 +11,30 @@ import { cn } from 'cn'
 
 import type { Sensor } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import { POLAND_CENTER, POLAND_ZOOM, TILE_ATTRIBUTION, TILE_URL } from '@/lib/map-tiles'
 import { formatDateTime, LOW_BATTERY_PCT, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
-
-// whole Poland, when there is nothing to show yet
-const POLAND_CENTER: [number, number] = [52.1, 19.4]
-const POLAND_ZOOM = 6
 // close enough to see the stack the sensor is on
 const FOCUS_ZOOM = 16
 
 // big enough to hit with a thumb (about 44 px)
 const POPUP_BUTTON = 'h-11 text-base [&_svg]:size-5!'
 
-// one icon per state, built once; the alarm pin is bigger and pulses
-const icons = new Map<Status, ReturnType<typeof divIcon>>()
-function iconFor(status: Status) {
-  let icon = icons.get(status)
+// one icon per state, built once; the alarm pin is bigger and pulses, a pin whose new place
+// waits on the phone (no internet) is faded
+const icons = new Map<string, ReturnType<typeof divIcon>>()
+function iconFor(status: Status, pending: boolean) {
+  const key = `${status}-${pending}`
+  let icon = icons.get(key)
   if (!icon) {
     const size = status === 'alarm' ? 22 : 16
     icon = divIcon({
-      className: cn('sensor-pin', status === 'alarm' && 'sensor-pin--alarm'),
+      className: cn('sensor-pin', status === 'alarm' && 'sensor-pin--alarm', pending && 'sensor-pin--pending'),
       html: `<span class="block size-full rounded-full ring-2 ring-white shadow ${STATUS_DOT[status]}"></span>`,
       iconSize: [size, size],
       iconAnchor: [size / 2, size / 2],
       popupAnchor: [0, -size / 2],
     })
-    icons.set(status, icon)
+    icons.set(key, icon)
   }
   return icon
 }
@@ -66,9 +65,11 @@ interface SensorMapProps {
   // the same for muting a sensor while the timber is taken away, and for ending it early
   onRelease?: (sensor: Sensor) => void
   onEndRelease?: (sensor: Sensor) => void
+  // sensors mounted or moved without the internet, not yet sent to the server
+  pendingIds?: ReadonlySet<string>
 }
 
-export function SensorMap({ sensors, className, focusId, onMove, onRelease, onEndRelease }: SensorMapProps) {
+export function SensorMap({ sensors, className, focusId, onMove, onRelease, onEndRelease, pendingIds }: SensorMapProps) {
   const { t, i18n } = useTranslation()
   const mounted = useMemo(() => sensors.filter((s) => s.lat !== null && s.lon !== null), [sensors])
   // the Leaflet pins by sensor id, so the focused one can open its popup
@@ -87,23 +88,21 @@ export function SensorMap({ sensors, className, focusId, onMove, onRelease, onEn
       bounds={bounds}
       boundsOptions={{ padding: [40, 40], maxZoom: 15 }}
     >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
+      <TileLayer attribution={TILE_ATTRIBUTION} url={TILE_URL} />
       {mounted.map((sensor) => {
         const status = statusOf(sensor)
         const label = sensor.name ?? sensor.id
+        const pending = pendingIds?.has(sensor.id) ?? false
         return (
           <Marker
             // react-leaflet sets the title only when the pin is created, so a new state makes a new pin
-            key={`${sensor.id}-${status}`}
+            key={`${sensor.id}-${status}-${pending}`}
             ref={(marker) => {
               if (marker) markers.current.set(sensor.id, marker)
             }}
             position={[sensor.lat!, sensor.lon!]}
-            icon={iconFor(status)}
-            title={`${label}: ${t(`sensors.status.${status}`)}`}
+            icon={iconFor(status, pending)}
+            title={`${label}: ${t(`sensors.status.${status}`)}${pending ? ` (${t('outbox.pin')})` : ''}`}
             // alarms on top of other pins
             zIndexOffset={status === 'alarm' ? 1000 : 0}
           >
@@ -111,6 +110,7 @@ export function SensorMap({ sensors, className, focusId, onMove, onRelease, onEn
               <div className="flex flex-col gap-1 text-sm">
                 <strong>{sensor.name ?? t('sensors.noName')}</strong>
                 <span className="font-mono text-xs">{sensor.id}</span>
+                {pending && <span className="font-medium text-amber-700 dark:text-amber-300">{t('outbox.pin')}</span>}
                 <span className="inline-flex items-center gap-1.5">
                   <span aria-hidden className={cn('size-2 rounded-full', STATUS_DOT[status])} />
                   {t(`sensors.status.${status}`)}

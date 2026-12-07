@@ -32,6 +32,7 @@ Wylicza go backend przy każdym odczycie (nie jest zapisany w bazie), a frontend
 
 | wartość | kiedy |
 |---|---|
+| `archived` | czujnik zarchiwizowany (wycofany na stałe, tylko historia) |
 | `inactive` | czujnik wyłączony w apce albo jeszcze niezamontowany (brak lokalizacji) |
 | `alarm` | jest otwarty alarm (bez odpowiedzi leśniczego), także gdy potem zaczęło się wydanie |
 | `muted` | trwa wydanie drewna, alarmy wyłączone do `muted_until` |
@@ -137,9 +138,9 @@ Kto co może:
 
 ### `GET /api/v1/sensors`
 
-Jedna lista dla mapy i dla tabeli w panelu admina. Parametry (opcjonalne): `?state=alarm&range_id=1&unmounted=true`
+Jedna lista dla mapy i dla tabeli w panelu admina. Parametry (opcjonalne): `?state=alarm&range_id=1&unmounted=true&archived=true`
 
-Leśniczy dostaje tylko swoje leśnictwo (leśniczy bez leśnictwa dostaje pustą listę), a nadleśniczy i admin wszystko. `unmounted=true` zwraca czujniki bez lokalizacji (do listy przy montażu). Nieznany `state` → `422`.
+Leśniczy dostaje tylko swoje leśnictwo (leśniczy bez leśnictwa dostaje pustą listę), a nadleśniczy i admin wszystko. `unmounted=true` zwraca czujniki bez lokalizacji (do listy przy montażu). Zarchiwizowanych domyślnie na liście nie ma, `archived=true` zwraca tylko je. Każdy czujnik ma też pola `archived_at`, `archived_by` i `archive_reason` (`null`, dopóki nie jest zarchiwizowany). Nieznany `state` → `422`.
  
 ```json
 // 200
@@ -241,8 +242,9 @@ Odpowiedź `200`: czujnik jak w `GET /api/v1/sensors/{id}` (bez ostatnich alarm�
 
 Tylko admin. Trwale usuwa czujnik, który **nie ma historii**: literówka w DevEUI przy rejestracji, czujnik testowy. Odpowiedź `204`.
 
-- czujnik z alarmami albo wydaniami → `409` z liczbami (`"Czujnik ma historię (alarmy: 4, wydania: 2), więc nie można go usunąć. Wyłącz go zamiast tego (PATCH active=false)."`): alarmy i wydania to ewidencja (raporty nadleśniczego, spory z przewoźnikiem), więc ich nie kasujemy
+- czujnik z alarmami albo wydaniami → `409` z liczbami (`"Czujnik ma historię (alarmy: 4, wydania: 2), więc nie można go usunąć. Zarchiwizuj go zamiast tego (POST /sensors/{id}/archive)."`): alarmy i wydania to ewidencja (raporty nadleśniczego, spory z przewoźnikiem), więc ich nie kasujemy
 - **wyłączenie** (`PATCH active=false`) niczego nie usuwa: historia zostaje, a czujnik dalej jest na liście i w raportach; wyłączyć można każdy czujnik
+- **archiwizacja** (`POST /sensors/{id}/archive`) to wycofanie na stałe: historia zostaje, ale czujnik znika z mapy i list
 - razem z czujnikiem znikają jego surowe ramki (`messages`), które i tak wygasają po 90 dniach
 - brak czujnika → `404`, inna rola niż admin → `403`; ID można podać tak jak przy rejestracji (z `:`, małymi literami)
 
@@ -270,6 +272,24 @@ Odpowiedź `200`: zaktualizowany czujnik. Wyłączony czujnik dalej wysyła hear
 - leśniczy zmienia `range_id`, cudzy czujnik albo zapytanie od nadleśniczego → `403`
 - nie ma takiego leśnictwa → `400`
 - `"range_id": null`, `"active": null` albo pusta nazwa → `422` (leśnictwa nie da się odpiąć)
+- czujnik zarchiwizowany → `409` (tak samo `PUT /mount` i `POST /releases`)
+
+### `POST /api/v1/sensors/{id}/archive`
+
+Tylko admin. Wycofuje czujnik **na stałe, bez powrotu**: płytka zniszczona albo zgubiona, miejsce składowania zlikwidowane. Wyłączenie (`PATCH active=false`) to chwilowa pauza, a archiwizacja kończy życie czujnika w systemie.
+
+```json
+{ "reason": "Płytka zniszczona przy zrywce" }
+```
+
+Odpowiedź `200`: czujnik z `state: "archived"`, `active: false` i wypełnionymi `archived_at`, `archived_by` (login admina) i `archive_reason`. Potem:
+
+- znika z `GET /sensors` (jest tylko w `?archived=true`), z mapy i z liczników stanu w raportach; jego alarmy i wydania zostają w historii i raportach, a `GET /sensors/{id}` dalej działa
+- ramki od niego `/ingest` odrzuca z `410` i ostrzeżeniem w logach (niczego nie zapisuje, `last_seen` stoi)
+- nie da się go edytować, zamontować ani wydać drewna (`409`), a ponowne `POST /sensors` z tym samym DevEUI też daje `409`
+- nie ma endpointu przywracania
+
+Błędy: otwarty alarm bez odpowiedzi → `409` (najpierw trzeba go obsłużyć), już zarchiwizowany → `409`, pusty powód → `422`, brak czujnika → `404`, inna rola niż admin → `403`.
 
 ### `POST /api/v1/sensors/{id}/reset-boot`
 
@@ -419,7 +439,7 @@ Odpowiedź `200`: alarm ze zmienionym `status` i uzupełnionym `response`. Ponow
 
 Dostęp: `district_manager` i `admin` (wszystkie leśnictwa). Leśniczy dostaje `403`, bez tokena `401`.
 
-Oba endpointy biorą ten sam okres: `from` i `to` są **wymagane**, w formacie `RRRR-MM-DD`. To dni kalendarzowe w **UTC**, od `from` 00:00 do końca dnia `to` **włącznie**. `to` przed `from`, zła data albo okres dłuższy niż **366 dni** → `422`. Alarm należy do okresu według czasu wykrycia (`detected_at`), wydanie według czasu rozpoczęcia (`starts_at`).
+Oba endpointy biorą ten sam okres: `from` i `to` są **wymagane**, w formacie `RRRR-MM-DD`. To dni kalendarzowe **czasu polskiego** (`Europe/Warsaw`, z czasem letnim), od `from` 00:00 do końca dnia `to` **włącznie**: alarm z 00:30 1 grudnia należy do 1 grudnia, choć w UTC to jeszcze 30 listopada. Wyjątek od reszty API, gdzie czas jest w UTC, bo okres wybiera nadleśniczy z kalendarza. `to` przed `from`, zła data albo okres dłuższy niż **366 dni** → `422`. Alarm należy do okresu według czasu wykrycia (`detected_at`), wydanie według czasu rozpoczęcia (`starts_at`).
 
 ### `GET /api/v1/reports/summary?from=2026-07-01&to=2026-09-30`
 
@@ -443,24 +463,24 @@ Oba endpointy biorą ten sam okres: `from` i `to` są **wymagane**, w formacie `
 - `alarms.unanswered`: alarmy w statusie `new` (bez odpowiedzi leśniczego); `theft` i `false_alarm` to odpowiedzi leśniczego
 - `sensors` to **stan z chwili zapytania**, nie z okresu: `total` to czujniki zamontowane (z lokalizacją), `silent` to te w stanie `silent` ([stan czujnika](#stan-czujnika-state)), `low_battery` to bateria poniżej 20%
 - `per_sensor`: zamontowane czujniki oraz te, które miały alarm lub wydanie w okresie; od najwięcej alarmów, potem po nazwie; czujniki bez danych mają zera
-- `per_week` służy do wykresu: **każdy** tydzień ISO od `from` do `to` po kolei (`RRRR-Wnn`), także bez alarmów; tydzień ISO bywa z innego roku niż data (np. 1 stycznia 2027 to `2026-W53`)
+- `per_week` służy do wykresu: **każdy** tydzień ISO od `from` do `to` po kolei (`RRRR-Wnn`), także bez alarmów; tydzień zaczyna się w poniedziałek o północy czasu polskiego; tydzień ISO bywa z innego roku niż data (np. 1 stycznia 2027 to `2026-W53`)
 
 ### `GET /api/v1/reports/export.csv?from=2026-07-01&to=2026-09-30`
 
 Plik CSV z alarmami **i** wydaniami z okresu w jednej tabeli, od najstarszego (do Excela). Odpowiedź `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="raport-2026-07-01_2026-09-30.csv"`, więc frontend robi z tego zwykły link do pobrania (z tokenem w nagłówku trzeba pobrać plik zapytaniem i zapisać go jako plik).
 
 - kodowanie UTF-8 **z BOM**, separator `;`, końce wierszy CRLF: Excel w polskich ustawieniach otwiera plik bez importu i poprawnie pokazuje polskie znaki
-- czas w UTC, `RRRR-MM-DD GG:MM:SS`
+- czas **polski** (`Europe/Warsaw`), `RRRR-MM-DD GG:MM:SS`; w nazwach kolumn `(czas polski)`
 - pierwszy wiersz to nagłówek; kolumny:
 
 | kolumna | alarm | wydanie |
 |---|---|---|
 | `typ` | `alarm` | `wydanie` |
 | `id`, `czujnik_id`, `czujnik`, `leśnictwo` | tak | tak |
-| `start (UTC)`, `koniec (UTC)` | wykrycie, ostatnia ramka | początek, koniec wydania |
+| `start (czas polski)`, `koniec (czas polski)` | wykrycie, ostatnia ramka | początek, koniec wydania |
 | `status` | `nowy` / `kradzież` / `fałszywy alarm` | `trwa` / `zakończone` |
 | `pewność %`, `źródła`, `powtórzenia` | tak (źródła: `dźwięk, wibracje`) | puste |
-| `odpowiedź: kto`, `odpowiedź: kiedy (UTC)` | tak (puste bez odpowiedzi) | puste |
+| `odpowiedź: kto`, `odpowiedź: kiedy (czas polski)` | tak (puste bez odpowiedzi) | puste |
 | `komentarz` | komentarz leśniczego | komentarz do wydania |
 | `przewoźnik`, `liczba kłód`, `utworzył` | puste | tak |
 

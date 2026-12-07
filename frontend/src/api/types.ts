@@ -52,7 +52,7 @@ export interface UserChanges {
 
 // Types from section 2. Czujniki (mapa)
 
-export type SensorState = 'ok' | 'muted' | 'alarm' | 'silent' | 'inactive'
+export type SensorState = 'ok' | 'muted' | 'alarm' | 'silent' | 'inactive' | 'archived'
 
 export interface Sensor {
   id: string
@@ -66,6 +66,10 @@ export interface Sensor {
   last_seen: string | null
   muted_until: string | null
   open_alarm_id: number | null
+  // set once the admin archives the sensor (withdrawn for good, no way back); the mock may omit them
+  archived_at?: string | null
+  archived_by?: string | null
+  archive_reason?: string | null
 }
 
 // Filters of GET /sensors (all optional)
@@ -74,6 +78,8 @@ export interface SensorFilters {
   range_id?: number
   // only sensors without a location, for the list when mounting
   unmounted?: boolean
+  // only archived sensors; without it the backend leaves them out
+  archived?: boolean
 }
 
 // Sensor registration by the admin: not in api.md yet, agreed with backend
@@ -139,6 +145,42 @@ export interface ReleaseFilters {
   // a page of the list: at most limit releases (backend default 100, max 500), skipping offset
   limit?: number
   offset?: number
+}
+
+// Types from section 5. Raporty (district manager and admin)
+
+// whole days in Polish time (Europe/Warsaw), both included, RRRR-MM-DD; at most 366 days
+export interface ReportPeriod {
+  from: string
+  to: string
+}
+
+export interface ReportSensorRow {
+  sensor_id: string
+  name: string | null
+  alarms: number
+  theft: number
+  false_alarm: number
+  releases: number
+}
+
+export interface ReportWeek {
+  // ISO week, e.g. "2026-W27"; every week of the period, also the empty ones
+  week: string
+  alarms: number
+  theft: number
+}
+
+export interface ReportSummary {
+  period: ReportPeriod
+  // unanswered: still "new", no answer from the forester
+  alarms: { total: number; theft: number; false_alarm: number; unanswered: number }
+  releases: number
+  // the state now, not over the period: mounted sensors, silent ones, battery under 20%
+  sensors: { total: number; silent: number; low_battery: number }
+  // most alarms first
+  per_sensor: ReportSensorRow[]
+  per_week: ReportWeek[]
 }
 
 // Types from section 4. Alarmy

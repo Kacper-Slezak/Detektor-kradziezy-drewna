@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bell, KeyRound, LocateFixed, LogOut, Map as MapIcon, Menu, Truck } from 'lucide-react'
+import { Bell, ChartColumn, KeyRound, LocateFixed, LogOut, Map as MapIcon, Menu, Truck } from 'lucide-react'
 import { cn } from 'cn'
 
 import { ApiError } from '@/api/client'
 import { listSensors } from '@/api/sensors'
-import type { Release, Sensor, User } from '@/api/types'
+import type { Release, Sensor, SensorMount, User } from '@/api/types'
 import { EndReleaseConfirm } from '@/components/EndReleaseConfirm'
 import { InstallButton } from '@/components/InstallButton'
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
@@ -17,20 +17,26 @@ import { ThemeSwitcher } from '@/components/ThemeSwitcher'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { REFRESH_MS } from '@/lib/refresh'
+import { isOffline, savedSensors, saveSensors } from '@/lib/offline'
+import { dropMount, queuedMounts, queueMount, retryMount, sendQueued, withQueued } from '@/lib/outbox'
 import { goTo, parseRoute, type Route } from '@/lib/route'
 import { formatDateTime, STATUS_DOT, statusOf, type Status } from '@/lib/sensor-status'
 import { AlarmsPage } from '@/pages/AlarmsPage'
 import { ReleasesPage } from '@/pages/ReleasesPage'
+import { ReportsPage } from '@/pages/ReportsPage'
 
 type View = Route['view']
 
-const TITLE = { map: 'map.title', alarms: 'alarms.title', releases: 'releases.title' } as const
+const TITLE = { map: 'map.title', alarms: 'alarms.title', releases: 'releases.title', reports: 'reports.title' } as const
 
 // big enough to hit with a thumb (about 44 px)
 const VIEW_BUTTON = 'h-11 gap-2 px-3 text-base [&_svg]:size-5!'
 
 // order of the legend: what needs attention first
 const LEGEND: Status[] = ['alarm', 'silent', 'muted', 'ok', 'inactive']
+
+// how often the phone tries to send what was saved without the internet
+const OUTBOX_RETRY_MS = 20_000
 
 interface MapPageProps {
   user: User
@@ -44,10 +50,16 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const { t, i18n } = useTranslation()
   const [sensors, setSensors] = useState<Sensor[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // no internet: when the sensors on the map came from the server last (ISO), else null
+  const [dataFrom, setDataFrom] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   // the view comes from the address, so a push can open a given alarm
   const [route, setRoute] = useState<Route>(() => parseRoute())
-  const view = route.view
+  // api.md section 5: reports are for the district manager (a forester would get 403)
+  const canReport = user.role === 'district_manager'
+  // what is shown: a forester at /reports sees the map
+  const shownRoute: Route = route.view === 'reports' && !canReport ? { view: 'map' } : route
+  const view = shownRoute.view
   // bumping it loads the sensors again, e.g. after answering an alarm
   const [sensorsKey, setSensorsKey] = useState(0)
   const [mountOpen, setMountOpen] = useState(false)
@@ -58,6 +70,12 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
   const [endingRelease, setEndingRelease] = useState<Sensor | null>(null)
   // what the forester has just done (mounted, moved, muted...), for the message over the map
   const [notice, setNotice] = useState<string | null>(null)
+  // mounts and moves saved on the phone without the internet, waiting to be sent
+  const [queued, setQueued] = useState(() => queuedMounts(user.login))
+  // the menu asks before logging out when something would be lost
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  // one sending at a time: the timer, the "online" event and "Try again" may meet
+  const sending = useRef(false)
 
   useEffect(() => {
     // the phone's back button
@@ -65,6 +83,13 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  // a row of the report opens the map on that sensor, like a push about it
+  function openSensor(sensorId: string) {
+    const next: Route = { view: 'map', sensorId }
+    goTo(next)
+    setRoute(next)
+  }
 
   function setView(next: View) {
     const nextRoute: Route = next === 'alarms' ? { view: 'alarms', alarmId: null } : { view: next }
@@ -80,10 +105,22 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           if (cancelled) return
           setSensors(loaded)
           setError(null)
+          setDataFrom(null)
+          // for the next time there is no internet
+          saveSensors(user.login, loaded)
         })
         .catch((err) => {
+          if (cancelled) return
+          // no internet: the last list from the phone, saved at every load, so it is the newest
+          const saved = isOffline(err) ? savedSensors(user.login) : null
+          if (saved) {
+            setSensors((current) => current ?? saved.sensors)
+            setDataFrom(saved.at)
+            setError(null)
+            return
+          }
           // a failed refresh keeps the last pins on the map
-          if (!cancelled) setError(err instanceof ApiError ? err.message : t('errors.network'))
+          setError(err instanceof ApiError ? err.message : t('errors.network'))
         })
     }
     load()
@@ -92,14 +129,56 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
       cancelled = true
       clearInterval(timer)
     }
-  }, [sensorsKey, t])
+  }, [sensorsKey, t, user.login])
 
-  const mounted = (sensors ?? []).filter((s) => s.lat !== null)
+  const sendQueue = useCallback(async () => {
+    if (sending.current || !queuedMounts(user.login).some((e) => !e.rejected)) return
+    sending.current = true
+    try {
+      const sent = await sendQueued(user.login)
+      setQueued(queuedMounts(user.login))
+      if (sent.length > 0) {
+        setNotice(t('outbox.sent', { count: sent.length }))
+        setSensorsKey((k) => k + 1)
+      }
+    } finally {
+      sending.current = false
+    }
+  }, [t, user.login])
+
+  // at the start, when the phone gets the network back, and every now and then (the phone may
+  // have the network while the server is still out of reach)
+  useEffect(() => {
+    void sendQueue()
+    const onOnline = () => void sendQueue()
+    window.addEventListener('online', onOnline)
+    const timer = setInterval(onOnline, OUTBOX_RETRY_MS)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      clearInterval(timer)
+    }
+  }, [sendQueue])
+
+  // what the forester sees: the server's list with the waiting changes already in place
+  const shown = useMemo(() => (sensors === null ? null : withQueued(sensors, queued)), [sensors, queued])
+  const pendingIds = useMemo(() => new Set(queued.filter((e) => !e.rejected).map((e) => e.sensorId)), [queued])
+  const waiting = queued.filter((e) => !e.rejected).length
+  const rejected = queued.filter((e) => e.rejected)
+
+  const mounted = (shown ?? []).filter((s) => s.lat !== null)
   // the sensor from the address (/sensors/<id>, a push about it); not on the map when it was
   // taken down in the meantime or belongs to another range
   const focusId = route.view === 'map' ? (route.sensorId ?? null) : null
   const focusMissing = focusId !== null && sensors !== null && !mounted.some((s) => s.id === focusId)
-  const unmountedSensors = (sensors ?? []).filter((s) => s.lat === null)
+  const unmountedSensors = (shown ?? []).filter((s) => s.lat === null)
+  // the middle of the sensors on the map (the forester's range): where the map for pointing at a
+  // place starts when the sensor has none yet
+  const near = mounted.length
+    ? {
+        lat: mounted.reduce((sum, s) => sum + s.lat!, 0) / mounted.length,
+        lon: mounted.reduce((sum, s) => sum + s.lon!, 0) / mounted.length,
+      }
+    : null
   // api.md: only a forester mounts (the district manager would get 403)
   const canMount = user.role === 'forester' && unmountedSensors.length > 0
 
@@ -110,6 +189,25 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     setNotice(t(moving ? 'mount.moved' : 'mount.saved', { name: sensor.name ?? sensor.id }))
     closeMount()
     reloadSensors()
+  }
+
+  // no server when saving: the change waits on the phone, the pin moves already
+  function handleQueued(sensorId: string, mount: SensorMount) {
+    queueMount(user.login, sensorId, mount)
+    setQueued(queuedMounts(user.login))
+    setNotice(t('outbox.queued', { name: mount.name }))
+    closeMount()
+  }
+
+  function retryQueued(sensorId: string) {
+    retryMount(user.login, sensorId)
+    setQueued(queuedMounts(user.login))
+    void sendQueue()
+  }
+
+  function dropQueued(sensorId: string) {
+    dropMount(user.login, sensorId)
+    setQueued(queuedMounts(user.login))
   }
 
   function startMove(sensor: Sensor) {
@@ -149,9 +247,9 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
     count: mounted.filter((s) => statusOf(s) === status).length,
   })).filter(({ count }) => count > 0)
   // sensors with an alarm that waits for the forester; refreshed together with the map
-  const openAlarms = (sensors ?? []).filter((s) => s.open_alarm_id !== null).length
+  const openAlarms = (shown ?? []).filter((s) => s.open_alarm_id !== null).length
   // a sensor is muted only while a release lasts, so this is the number of ongoing releases
-  const ongoingReleases = (sensors ?? []).filter((s) => s.muted_until !== null).length
+  const ongoingReleases = (shown ?? []).filter((s) => s.muted_until !== null).length
   // three labels do not fit a narrow phone: there only the open view keeps its label,
   // the others show the icon (the screen reader still reads the whole name)
   const label = (of: View) => cn(view !== of && 'max-sm:sr-only')
@@ -205,6 +303,18 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               </span>
             )}
           </Button>
+          {canReport && (
+            <Button
+              variant={view === 'reports' ? 'secondary' : 'ghost'}
+              aria-current={view === 'reports' ? 'page' : undefined}
+              aria-label={t('map.viewReports')}
+              className={VIEW_BUTTON}
+              onClick={() => setView('reports')}
+            >
+              <ChartColumn />
+              <span className={label('reports')}>{t('map.viewReports')}</span>
+            </Button>
+          )}
         </nav>
         <span className="hidden truncate text-sm text-muted-foreground lg:inline">
           {user.full_name}
@@ -216,20 +326,22 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
       </header>
 
       <main className="relative min-h-0 flex-1">
-        {view === 'releases' ? (
+        {view === 'reports' ? (
+          <ReportsPage onOpenSensor={openSensor} />
+        ) : view === 'releases' ? (
           <ReleasesPage
             // a new release from the address starts the page again
-            key={route.releaseId ?? 'list'}
-            focusId={route.releaseId ?? null}
-            sensors={sensors ?? []}
+            key={shownRoute.releaseId ?? 'list'}
+            focusId={shownRoute.releaseId ?? null}
+            sensors={shown ?? []}
             canEnd={user.role === 'forester'}
             onEnded={reloadSensors}
           />
         ) : view === 'alarms' ? (
           <AlarmsPage
             // a new alarm from the address starts the list again
-            key={route.alarmId ?? 'list'}
-            focusId={route.alarmId}
+            key={shownRoute.alarmId ?? 'list'}
+            focusId={shownRoute.alarmId}
             canRespond={user.role === 'forester'}
             onAnswered={() => setSensorsKey((k) => k + 1)}
           />
@@ -239,8 +351,9 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </p>
         ) : (
           <SensorMap
-            sensors={sensors ?? []}
+            sensors={shown ?? []}
             focusId={focusId}
+            pendingIds={pendingIds}
             // api.md: a forester moves and mutes sensors of their range (the district manager would get 403)
             onMove={user.role === 'forester' ? startMove : undefined}
             onRelease={user.role === 'forester' ? startRelease : undefined}
@@ -266,6 +379,41 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
                 {notice}
               </p>
             )}
+            {dataFrom && (
+              <p
+                role="status"
+                className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900 shadow ring-1 ring-amber-600/30 dark:bg-amber-950 dark:text-amber-200"
+              >
+                {t('map.offline', { time: formatDateTime(dataFrom, i18n.language) })}
+              </p>
+            )}
+            {waiting > 0 && (
+              <p
+                role="status"
+                className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900 shadow ring-1 ring-amber-600/30 dark:bg-amber-950 dark:text-amber-200"
+              >
+                {t('outbox.waiting', { count: waiting })}
+              </p>
+            )}
+            {rejected.map((entry) => (
+              <div
+                key={entry.sensorId}
+                role="alert"
+                className="pointer-events-auto flex max-w-md flex-col gap-2 rounded-lg bg-card px-3 py-2 text-sm shadow ring-1 ring-destructive/40"
+              >
+                <p className="text-destructive">
+                  {t('outbox.rejected', { name: entry.mount.name, message: entry.rejected })}
+                </p>
+                <div className="flex gap-2">
+                  <Button className="h-11 px-3 text-base" variant="outline" onClick={() => retryQueued(entry.sensorId)}>
+                    {t('outbox.retry')}
+                  </Button>
+                  <Button className="h-11 px-3 text-base" variant="ghost" onClick={() => dropQueued(entry.sensorId)}>
+                    {t('outbox.drop')}
+                  </Button>
+                </div>
+              </div>
+            ))}
             {error && (
               <p role="alert" className="rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow ring-1 ring-foreground/10">
                 {error}
@@ -274,7 +422,7 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </div>
         )}
 
-        {view === 'map' && sensors && (
+        {view === 'map' && shown && (
           <section
             aria-label={t('map.legend')}
             className="absolute bottom-6 left-3 z-10 flex flex-col gap-1 rounded-lg bg-card/95 p-3 text-sm shadow ring-1 ring-foreground/10"
@@ -318,9 +466,25 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
           </SheetHeader>
           {/* the form starts empty each time the panel opens */}
           {moving ? (
-            <MountSensorForm key={moving.id} sensors={[moving]} onMounted={handleMounted} moving />
+            <MountSensorForm
+              key={moving.id}
+              sensors={[moving]}
+              onMounted={handleMounted}
+              near={near}
+              moving
+              offline={dataFrom !== null}
+              onQueued={handleQueued}
+            />
           ) : (
-            mountOpen && <MountSensorForm sensors={unmountedSensors} onMounted={handleMounted} />
+            mountOpen && (
+              <MountSensorForm
+                sensors={unmountedSensors}
+                onMounted={handleMounted}
+                near={near}
+                offline={dataFrom !== null}
+                onQueued={handleQueued}
+              />
+            )
           )}
         </SheetContent>
       </Sheet>
@@ -352,7 +516,13 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
         </SheetContent>
       </Sheet>
 
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+      <Sheet
+        open={menuOpen}
+        onOpenChange={(open) => {
+          setMenuOpen(open)
+          setConfirmLogout(false)
+        }}
+      >
         <SheetContent closeLabel={t('admin.closeMenu')}>
           <SheetHeader>
             <SheetTitle>{user.full_name}</SheetTitle>
@@ -375,10 +545,29 @@ export function MapPage({ user, passwordChanged, onChangePassword, onLogout }: M
               <KeyRound />
               {t('home.changePassword')}
             </Button>
-            <Button variant="ghost" className="justify-start" onClick={onLogout}>
-              <LogOut />
-              {t('home.logout')}
-            </Button>
+            {confirmLogout ? (
+              <div role="alert" className="flex flex-col gap-2 rounded-lg bg-destructive/10 p-2 text-sm">
+                <p>{t('outbox.logoutWarning', { count: queued.length })}</p>
+                <div className="flex gap-2">
+                  <Button variant="destructive" className="h-11 px-3 text-base" onClick={onLogout}>
+                    {t('outbox.logoutAnyway')}
+                  </Button>
+                  <Button variant="ghost" className="h-11 px-3 text-base" onClick={() => setConfirmLogout(false)}>
+                    {t('outbox.cancel')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                variant="ghost"
+                className="justify-start"
+                // what waits on the phone is lost at logout, so first a warning
+                onClick={() => (queued.length > 0 ? setConfirmLogout(true) : onLogout())}
+              >
+                <LogOut />
+                {t('home.logout')}
+              </Button>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-1 border-t px-1 pt-2">
               <ThemeSwitcher />
               <LanguageSwitcher />

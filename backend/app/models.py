@@ -89,6 +89,10 @@ class Sensor(Base):
     # push już poszedł; kasowane, gdy bateria wróci powyżej progu / przyjdzie ramka
     low_battery_notified: Mapped[bool] = mapped_column(default=False)
     silent_notified: Mapped[bool] = mapped_column(default=False)
+    # archiwizacja = wycofanie na stałe (bez powrotu); historia zostaje, ramki są odrzucane
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(50))  # login admina
+    archive_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class Release(Base):

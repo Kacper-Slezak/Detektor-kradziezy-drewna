@@ -36,13 +36,16 @@ def compute_state(
     muted_until: datetime | None,
     now: datetime,
 ) -> str:
-    """Kolejność ma znaczenie: inactive → alarm → muted → silent → ok.
+    """Kolejność ma znaczenie: archived → inactive → alarm → muted → silent → ok.
 
+    - archived: wycofany na stałe (tylko historia)
     - inactive: wyłączony w apce albo jeszcze niezamontowany (brak lokalizacji)
     - alarm: jest alarm bez odpowiedzi leśniczego, nawet jeśli potem zaczęło się wydanie
     - muted: trwa wydanie drewna
     - silent: brak ramki dłużej niż `sensor_silent_after_h` albo czujnik nigdy się nie odezwał
     """
+    if sensor.archived_at is not None:
+        return "archived"
     if not sensor.active or sensor.lat is None or sensor.lon is None:
         return "inactive"
     if open_alarm_id is not None:
