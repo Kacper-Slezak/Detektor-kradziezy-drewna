@@ -979,7 +979,10 @@ if __name__ == "__main__":
         start = time.ticks_ms()
 
         try:
-            alarm, event_type, confidence = analizuj_sygnaly(True, False)
+            vib = pin_vib is not None and pin_vib.value() == 1
+            print("Vibration:", vib)
+
+            alarm, event_type, confidence = analizuj_sygnaly(True, vib)
 
             logit = V2_OSTATNI[0]
             suspicious = V2_OSTATNI[1]
