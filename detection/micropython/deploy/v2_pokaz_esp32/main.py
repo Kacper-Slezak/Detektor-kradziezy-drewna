@@ -12,12 +12,12 @@ import gc
 import math
 from array import array
 
-WIFI_SSID = 'ASUS_DAMIAN 1869'
-WIFI_HASLO = '12345678'
+WIFI_SSID = "TWOJE_SSID"
+WIFI_HASLO = "TWOJE_HASLO"
 DEVICE_ID = '70B3D57ED00D0009'
-INGEST_KEY = 'vpjq97P5BP5bbGIJavWND5Sb1kiUW-jcJ3PzYoEVQXE'
+INGEST_KEY = ""
 USE_AES = True
-AES_KEY = 'cbc4203c4a03f9481ef098d02d3113c8'
+AES_KEY = "00000000000000000000000000000000"
 API_URL = "http://srv18.mikr.us:20376"
 PIN_VIB_GPIO = 38
 PIN_I2S_SCK = 26
@@ -28,7 +28,7 @@ PIN_I2S_SD = 34
 MIKROFON = "I2S"          # "I2S": INMP441 (pins above); "ADC": analog microphone on PIN_MIC_ADC
 PIN_MIC_ADC = 39          # analog output of the microphone (only for MIKROFON = "ADC")
 I2S_PRZESUNIECIE = 4      # I2S: 16-bit sample >> this -> 12-bit code; lower = more gain
-CZUJNIK_DRGAN = True     # True only with a vibration sensor on PIN_VIB_GPIO (GPIO 34-39 have
+CZUJNIK_DRGAN = False     # True only with a vibration sensor on PIN_VIB_GPIO (GPIO 34-39 have
                           # no internal pull-down, an unconnected pin floats and reads random 1s)
 KALIBRACJA_TLA = True     # first 10 s after power-on: quiet room, sets the background level
 
@@ -367,6 +367,9 @@ def wyslij_bezpiecznie(ramka, info=None):
 
 pin_vib = Pin(PIN_VIB_GPIO, mode=Pin.IN) if CZUJNIK_DRGAN else None
 V2_DRGANIA = [False]       # vibration seen during the current session
+gc.collect()
+_BUF_AUDIO = bytearray(ROZMIAR_BLOKU_PROBEK * 2)   # allocated once, early: 8000 B in one piece
+_BUF_I2S = bytearray(128 * 8)
 
 
 def _vib_teraz():
@@ -379,8 +382,8 @@ def _nagraj_i2s(czas_s, blok_probek):
     if blok_probek % (chunk_frames // DECIMACJA):
         raise ValueError("Invalid audio block size")
     offset = I2S_CHANNEL * 4 + 2
-    buf = bytearray(blok_probek * 2)
-    chunk = bytearray(chunk_frames * 8)
+    buf = _BUF_AUDIO
+    chunk = _BUF_I2S
     view = memoryview(chunk)
     audio = I2S(0, sck=Pin(PIN_I2S_SCK), ws=Pin(PIN_I2S_WS),
                 sd=Pin(PIN_I2S_SD), mode=I2S.RX, bits=32,
@@ -420,7 +423,7 @@ def _nagraj_adc(czas_s, blok_probek):
     except Exception:
         rd = lambda: adc.read_u16() >> 4
     okres = 1000000 // (CZESTOTLIWOSC_I2S_HZ // DECIMACJA)
-    buf = bytearray(blok_probek * 2)
+    buf = _BUF_AUDIO
     for _ in range(czas_s):
         tn = time.ticks_us()
         idx = 0
@@ -466,12 +469,9 @@ for _k in range(1, 39):
     _b = int(50.0 * _k / 7.8125 + 0.5)
     if 4 <= _b < 244:
         V2_HUM[_b] = 1
+_ITEM = {'f': 4, 'H': 2, 'B': 1, 'h': 2}
 def _zeros(tc, n):
-    a = array(tc, range(n))
-    z = 0.0 if tc == 'f' else 0
-    for i in range(n):
-        a[i] = z
-    return a
+    return array(tc, bytearray(n * _ITEM[tc]))
 class V2State:
     def __init__(self):
         N = V2_N
@@ -1017,7 +1017,6 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
     V2_OSTATNI[0] = lg
     V2_OSTATNI[1] = susp
     hi = th if prog is None else prog
-    vib_aktywny = vib_aktywny or V2_DRGANIA[0]
     czy = lg >= hi or (vib_aktywny and susp)
     conf = int(round(100.0 * _v2_sig(lg)))
     if vib_aktywny and czy:
@@ -1133,43 +1132,4 @@ def main():
 
 
 if __name__ == "__main__":
-    print("Detection test started")
-
-    while True:
-        gc.collect()
-        print("\nFree RAM:", gc.mem_free(), "bytes")
-        print("Recording and analyzing...")
-
-        start = time.ticks_ms()
-
-        try:
-            vib = pin_vib is not None and pin_vib.value() == 1
-            print("Vibration:", vib)
-
-            alarm, event_type, confidence = analizuj_sygnaly(True, vib)
-
-            logit = V2_OSTATNI[0]
-            suspicious = V2_OSTATNI[1]
-
-            if alarm:
-                result = "ENGINE"
-            elif suspicious:
-                result = "SUSPICIOUS"
-            else:
-                result = "BACKGROUND"
-
-            print("----------------------------")
-            print("Result:", result)
-            print("Alarm:", alarm)
-            print("Confidence:", confidence)
-            print("Logit:", logit)
-            print("Suspicious:", suspicious)
-            print("Duration:", time.ticks_diff(time.ticks_ms(), start), "ms")
-            print("----------------------------")
-
-        except Exception as e:
-            print("Detection error:", e)
-            break
-
-        gc.collect()
-        time.sleep(2)
+    main()

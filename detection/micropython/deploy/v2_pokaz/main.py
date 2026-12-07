@@ -189,12 +189,9 @@ for _k in range(1, 39):
     _b = int(50.0 * _k / 7.8125 + 0.5)
     if 4 <= _b < 244:
         V2_HUM[_b] = 1
+_ITEM = {'f': 4, 'H': 2, 'B': 1, 'h': 2}
 def _zeros(tc, n):
-    a = array(tc, range(n))
-    z = 0.0 if tc == 'f' else 0
-    for i in range(n):
-        a[i] = z
-    return a
+    return array(tc, bytearray(n * _ITEM[tc]))
 class V2State:
     def __init__(self):
         N = V2_N

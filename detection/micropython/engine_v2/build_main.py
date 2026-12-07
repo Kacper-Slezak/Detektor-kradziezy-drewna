@@ -235,6 +235,9 @@ KALIBRACJA_TLA = True     # first 10 s after power-on: quiet room, sets the back
 ESP32_AUDIO = '''
 pin_vib = Pin(PIN_VIB_GPIO, mode=Pin.IN) if CZUJNIK_DRGAN else None
 V2_DRGANIA = [False]       # vibration seen during the current session
+gc.collect()
+_BUF_AUDIO = bytearray(ROZMIAR_BLOKU_PROBEK * 2)   # allocated once, early: 8000 B in one piece
+_BUF_I2S = bytearray(128 * 8)
 
 
 def _vib_teraz():
@@ -247,8 +250,8 @@ def _nagraj_i2s(czas_s, blok_probek):
     if blok_probek % (chunk_frames // DECIMACJA):
         raise ValueError("Invalid audio block size")
     offset = I2S_CHANNEL * 4 + 2
-    buf = bytearray(blok_probek * 2)
-    chunk = bytearray(chunk_frames * 8)
+    buf = _BUF_AUDIO
+    chunk = _BUF_I2S
     view = memoryview(chunk)
     audio = I2S(0, sck=Pin(PIN_I2S_SCK), ws=Pin(PIN_I2S_WS),
                 sd=Pin(PIN_I2S_SD), mode=I2S.RX, bits=32,
@@ -288,7 +291,7 @@ def _nagraj_adc(czas_s, blok_probek):
     except Exception:
         rd = lambda: adc.read_u16() >> 4
     okres = 1000000 // (CZESTOTLIWOSC_I2S_HZ // DECIMACJA)
-    buf = bytearray(blok_probek * 2)
+    buf = _BUF_AUDIO
     for _ in range(czas_s):
         tn = time.ticks_us()
         idx = 0
