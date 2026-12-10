@@ -1029,12 +1029,12 @@ def score(vec, model):
     return out * model['S2'] + model['B2']
 
 
-# Demo thresholds, calibrated on a board recording of the speaker at 60% volume (2026-12-10):
-# 10 s board-like sessions of that engine scored logit -1.16..2.8 (n=27), so T_HIGH -1.5 alarms
-# on the first session. Model thresholds were T_HIGH 2.0175 / T_SUSP -1.0763. Cost: after a loud
-# trigger, people sounds alarm ~8%, nature ~21%, passing machines ~38% (speaker sim, 10 s).
-V2_T_HIGH = -1.5
-V2_T_SUSP = -3.0
+# Demo thresholds, calibrated on the board with the speaker at 60% volume (2026-12-10):
+# board sessions scored -2.14, -0.46, -0.45 (log) and -1.16..2.8 (recording, n=27), so T_HIGH -2.5
+# alarms on the first session. Model thresholds were T_HIGH 2.0175 / T_SUSP -1.0763. Cost: after a
+# sustained loud trigger, people sounds alarm ~13%, nature ~31%, passing machines ~48% (speaker sim).
+V2_T_HIGH = -2.5
+V2_T_SUSP = -4.0
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
