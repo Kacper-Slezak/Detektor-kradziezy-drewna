@@ -474,6 +474,9 @@ class Esp32DemoFirmwareTest(FirmwareTest):
 
     def test_decision(self):
         m = self.mod
+        saved = (m.V2_T_SUSP, m.V2_T_HIGH)
+        m.V2_T_SUSP, m.V2_T_HIGH = -1.0, 2.0              # decision logic, not the demo config
+        self.addCleanup(lambda: setattr(m, 'V2_T_SUSP', saved[0]) or setattr(m, 'V2_T_HIGH', saved[1]))
         ts, th = m._v2_progi()
         lo, mid, hi = ts - 1.0, (ts + th) / 2, th + 0.5
         self.assertFalse(m.v2_decyzja(lo, True, True)[0])     # vibration alone never alarms

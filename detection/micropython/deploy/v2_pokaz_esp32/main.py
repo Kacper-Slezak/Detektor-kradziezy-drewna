@@ -1060,8 +1060,11 @@ def score(vec, model):
 # Raised after the board test 2026-12-10 (Kiryl): music alone (Stayin' Alive) scored +0.14 and
 # alarmed at -1.0; Caterpillar at 60% scored 5.29 / 6.07. At 2.0 / 1.0 on the holdout: people
 # 0.4% (n=455), music 2.3% (n=173), Caterpillar via speaker 93% at once, Ursus/Lanz 100%.
-V2_T_HIGH = 2.0
-V2_T_SUSP = 1.0
+# 2026-12-11: crowd talk through the speaker scored 1.80 on the board (2.0/1.0 would start a
+# second session and could alarm). Board engines: min 3.05 (Caterpillar 40% + talk), 4.40-6.07
+# at 45-60%. Threshold in the middle of the gap; T_SUSP = T_HIGH switches the 2nd session off.
+V2_T_HIGH = 2.4
+V2_T_SUSP = 2.4
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
