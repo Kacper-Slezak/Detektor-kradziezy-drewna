@@ -388,6 +388,60 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         self.assertIn('[TEST MIC] OK', ok)
         self.assertIn('PROG_DZWIEKU', ok)
 
+    def _trigger_pos(self, s16):
+        """Run the waiting loop on upper-16-bit samples; seconds of audio read at TRIGGER, None if none."""
+        import contextlib
+        import io
+        m = self.mod
+        frames = np.zeros((len(s16), 4), dtype='<i2')                   # (frames, L lo/hi, R lo/hi)
+        frames[:, 1] = s16
+        raw = frames.tobytes()
+        seen = {}
+
+        class End(Exception):
+            pass
+
+        class FakeI2S:
+            RX, STEREO = 0, 3
+
+            def __init__(self, *a, **k):
+                self.pos = 0
+                seen['f'] = self
+
+            def readinto(self, view):
+                n = len(view)
+                if self.pos + n > len(raw):
+                    raise End()
+                view[:] = raw[self.pos:self.pos + n]
+                self.pos += n
+                return n
+
+            def deinit(self):
+                pass
+        saved = (m.I2S, m.OKNO_POTWIERDZENIA_MS)
+        m.I2S, m.OKNO_POTWIERDZENIA_MS = FakeI2S, 0       # PC reads faster than real time
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                m._poczekaj_na_czujniki_lub_heartbeat(m.time.ticks_ms(), 0)
+            return seen['f'].pos / 8 / 16000
+        except End:
+            return None
+        finally:
+            m.I2S, m.OKNO_POTWIERDZENIA_MS = saved
+
+    def test_trigger_needs_sustained_sound(self):
+        rng = np.random.default_rng(5)
+        quiet = rng.integers(-100, 100, 16000 * 2)                       # (32000,) 2 s quiet room
+        click = quiet.copy()
+        click[16000:16100] = 20000                                       # one ~6 ms click at 1 s
+        loud = quiet.copy()
+        loud[16000:] = rng.integers(-5000, 5000, 16000)                  # sustained sound from 1 s
+        self.assertIsNone(self._trigger_pos(quiet))
+        self.assertIsNone(self._trigger_pos(click))
+        pos = self._trigger_pos(loud)
+        self.assertIsNotNone(pos)
+        self.assertLess(pos, 1.0 + 0.2)                                  # within 0.2 s of the onset
+
     def test_vibration_optional(self):
         m = self.mod
         self.assertIsNone(m.adc_vib)                     # sensor disabled: ADC never opened
@@ -427,7 +481,9 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         def fake_rec(*a, **k):
             for b in firmware_runner.adc_blocks(sessions.pop(0)):
                 yield b
-        saved = (m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat)
+        saved = (m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat,
+                 m.V2_T_HIGH, m.V2_T_SUSP)
+        m.V2_T_HIGH, m.V2_T_SUSP = self.model['T_HIGH'], self.model['T_SUSP']   # model thresholds
         m.nagraj_audio = fake_rec
         m.wyslij_bezpiecznie = lambda ramka, info=None: sent.append((bytes(ramka), info)) or True
         m._poczekaj_na_czujniki_lub_heartbeat = fake_wait
@@ -435,7 +491,8 @@ class Esp32DemoFirmwareTest(FirmwareTest):
             with self.assertRaises(KeyboardInterrupt):
                 m.main()
         finally:
-            m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat = saved
+            (m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat,
+             m.V2_T_HIGH, m.V2_T_SUSP) = saved
         self.assertEqual(sessions, [])                    # logit 0.66 < T_HIGH: second session confirmed
         frames = [dec.decode(r) for r, _ in sent]
         kinds = [f.header.msg_type.name for f in frames]

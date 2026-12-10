@@ -31,6 +31,9 @@ PROBKI_DRGAN = 20             # Ile probek ADC sprawdzic w jednym oknie
 MIN_TRAFIEN_DRGAN = 1       # Ile z nich musi przekroczyc PROG_DRGAN
 PROG_DZWIEKU = 1500      # Peak (16-bit, DC removed) that starts a 10 s analysis. Low on purpose:
                          # the model decides. Set it ~1.5x the background peak from [TEST MIC].
+PROG_OKIEN = 8           # ...in at least this many of the last 16 windows (8 ms each): a sustained
+                         # sound starts the analysis, a single click/clap/door does not. Board
+                         # recording, speaker 60%: engine triggers within 0.34 s, quiet room never.
 LOGI = True              # detailed logs in the terminal (mpremote / Thonny)
 LOG_CO_MS = 1000         # [MIC] line every this many ms while waiting
 OKNO_POTWIERDZENIA_MS = 120   # Okno (ms) na zlapanie drugiego czujnika po wybudzeniu
@@ -1026,8 +1029,12 @@ def score(vec, model):
     return out * model['S2'] + model['B2']
 
 
-V2_T_HIGH = 2.0175
-V2_T_SUSP = -1.0763
+# Demo thresholds, calibrated on a board recording of the speaker at 60% volume (2026-12-10):
+# 10 s board-like sessions of that engine scored logit -1.16..2.8 (n=27), so T_HIGH -1.5 alarms
+# on the first session. Model thresholds were T_HIGH 2.0175 / T_SUSP -1.0763. Cost: after a loud
+# trigger, people sounds alarm ~8%, nature ~21%, passing machines ~38% (speaker sim, 10 s).
+V2_T_HIGH = -1.5
+V2_T_SUSP = -3.0
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
@@ -1171,6 +1178,9 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
         ostatni_log = time.ticks_ms()
         max_audio_5s = 0
         n_okien = n_ponad = n_zero = 0
+        historia = bytearray(16)   # 1 = window over PROG_DZWIEKU, ring buffer
+        h_pos = 0
+        h_suma = 0
 
         while True:
             max_delta = 0
@@ -1193,8 +1203,11 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
             n_okien += 1
             if szczyt_audio == 0:
                 n_zero += 1
-            if szczyt_audio >= PROG_DZWIEKU:
-                n_ponad += 1
+            ponad = 1 if szczyt_audio >= PROG_DZWIEKU else 0
+            n_ponad += ponad
+            h_suma += ponad - historia[h_pos]
+            historia[h_pos] = ponad
+            h_pos = (h_pos + 1) & 15
 
             now = time.ticks_ms()
             if LOGI and time.ticks_diff(now, ostatni_log) >= LOG_CO_MS:
@@ -1209,7 +1222,7 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
                 n_okien = n_ponad = n_zero = 0
 
             vib_hit = CZUJNIK_DRGAN and (vib_hits >= MIN_TRAFIEN_DRGAN)
-            aud_hit = szczyt_audio >= PROG_DZWIEKU
+            aud_hit = h_suma >= PROG_OKIEN
 
             if vib_hit or aud_hit:
                 koniec_okna = time.ticks_add(time.ticks_ms(), OKNO_POTWIERDZENIA_MS)
