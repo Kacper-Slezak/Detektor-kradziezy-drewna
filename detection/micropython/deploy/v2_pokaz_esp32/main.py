@@ -1097,11 +1097,12 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None, poprzednia_podejrzana=
             a, b = _poziom_bloku(blk)
             s2 += a
             clip += b
-            if LOGI:
-                print("[BLOK {}] RMS={:.0f} clipped={} (codes 12-bit, good RMS 40..400)".format(
-                    n + 1, math.sqrt(a / 4000), b))
+            t0 = time.ticks_ms()
             st.add_block(blk)
             n += 1
+            if LOGI:
+                print("[BLOK {}] RMS={:.0f} clipped={} | compute {} ms (codes 12-bit, good RMS 40..400)".format(
+                    n, math.sqrt(a / 4000), b, time.ticks_diff(time.ticks_ms(), t0)))
     finally:
         if plik is not None:
             plik.close()
@@ -1320,6 +1321,11 @@ def _test_mikrofonu(czas_ms=1000):
 
 
 def main():
+    try:
+        machine.freq(240000000)   # MicroPython default is 160 MHz; features run ~1.5x faster
+    except Exception as e:
+        print("[START] freq:", e)
+    print("[START] CPU {} MHz".format(machine.freq() // 1000000))
     print("[START] Trigger -> Analyze (V2 MLP) loop, min boot_id:", MIN_BOOT_ID)
     _test_mikrofonu()
     baza_adc = _kalibruj_baze_adc()

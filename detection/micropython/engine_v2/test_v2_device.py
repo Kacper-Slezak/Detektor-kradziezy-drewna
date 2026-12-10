@@ -275,6 +275,7 @@ def load_esp32_main(path, name='fw_esp32'):
             pass
 
     machine = types.ModuleType('machine')
+    machine.freq = lambda *a: 160000000
     machine.Pin, machine.I2S, machine.ADC = Pin, I2S, object
     esp32 = types.ModuleType('esp32')
     esp32.NVS = NVS
