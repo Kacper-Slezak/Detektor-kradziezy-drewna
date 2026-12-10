@@ -28,35 +28,28 @@ PIN_I2S_SD = 34
 CZUJNIK_DRGAN = False         # False = chwilowo wylaczony (urwany kabel); True po naprawie
 PROG_DRGAN = 1000             # Prog drgan ADC (0..4095)
 PROBKI_DRGAN = 20             # Ile probek ADC sprawdzic w jednym oknie
-MIN_TRAFIEN_DRGAN = 1       # Ile z nich musi przekroczyc PROG_DRGAN
-PROG_DZWIEKU = 1500      # Peak (16-bit, DC removed) that starts a 10 s analysis. Low on purpose:
-                         # the model decides. Set it ~1.5x the background peak from [TEST MIC].
-PROG_OKIEN = 8           # ...in at least this many of the last 16 windows (8 ms each): a sustained
-                         # sound starts the analysis, a single click/clap/door does not. Board
-                         # recording, speaker 60%: engine triggers within 0.34 s, quiet room never.
-RMS_BLOKU_MIN = 25       # a 1 s block counts as "sound" at this 12-bit RMS (engine at 60%: 33..275,
-                         # quiet room: 2..21)
-GLOSNE_BLOKI_MIN = 7     # alarm only if at least this many of the session's blocks are "sound".
-                         # A mostly quiet session (short shout/song, engine stopped) scored up to
-                         # +0.32 on the board -> false alarm. Too many quiet blocks: session aborted.
-LOGI = True              # detailed logs in the terminal (mpremote / Thonny)
-LOG_CO_MS = 1000         # [MIC] line every this many ms while waiting
+MIN_TRAFIEN_DRGAN = 1         # Ile z nich musi przekroczyc PROG_DRGAN
+PROG_DZWIEKU = 1500           # Peak (16-bit, DC removed) that starts a 10 s analysis.
+PROG_OKIEN = 8                # ...in at least this many of the last 16 windows (8 ms each)
+RMS_BLOKU_MIN = 25            # a 1 s block counts as "sound" at this 12-bit RMS
+GLOSNE_BLOKI_MIN = 7          # alarm only if at least this many of the session's blocks are "sound"
+LOGI = True                   # detailed logs in the terminal (mpremote / Thonny)
+LOG_CO_MS = 1000              # [MIC] line every this many ms while waiting
 OKNO_POTWIERDZENIA_MS = 120   # Okno (ms) na zlapanie drugiego czujnika po wybudzeniu
-CZAS_WYGASZANIA_MS = 2000     # Martwy czas po wyslaniu alarmu (ms)
+CZAS_WYGASZANIA_MS = 2000     # Martwy czas po analizie/alarmie (ms)
+MAX_KOLEJKA_ALARMOW = 10      # Ile nieudanych alarmow trzymac w pamieci RAM
 
 # --- pozostale parametry V2 / audio ---
 MIKROFON = "I2S"
 PIN_MIC_ADC = 39
 I2S_PRZESUNIECIE = 4
 KALIBRACJA_TLA = False
-DRUGA_SESJA = True        # suspicious (not high) session -> listen once more at once; alarm if
-                          # suspicious again (two in a row). Speaker tests: ~50% -> ~90% detected
-ZAPIS_NAGRANIA = False    # True: each session's 12-bit codes -> /nagranie.raw (80 kB) for the PC:
-                          #   mpremote connect COM4 cp :nagranie.raw .   then engine_v2/ocen_nagranie.py
+DRUGA_SESJA = True
+ZAPIS_NAGRANIA = False
 
 I2S_CHANNEL = 0
-OKRES_HEARTBEAT_MS = 180000
-SOCKET_TIMEOUT_S = 20
+OKRES_HEARTBEAT_MS = 30000    # Na pokaz: co 30 s zamiast 3 min
+SOCKET_TIMEOUT_S = 7          # Szybszy timeout gniazda na pokazie
 MIN_BOOT_ID = 2
 FIRMWARE_VER = 3
 CZAS_NAGRANIA_S = 10
@@ -69,11 +62,12 @@ DOMYSLNA_ENERGIA = 200
 WERSJA = 3
 ALARM, HEARTBEAT, BOOT = 1, 2, 3
 NVS_BOOT_ID = "boot_id"
-NVS_PKT = "pkt_cnt"
 _nvs = esp32.NVS("detektor")
+_licznik_pkt = 0
 
 
 def nastepny_boot_id():
+    global _licznik_pkt
     try:
         b = _nvs.get_i32(NVS_BOOT_ID)
     except OSError:
@@ -85,8 +79,8 @@ def nastepny_boot_id():
         if b < MIN_BOOT_ID:
             b = MIN_BOOT_ID
     _nvs.set_i32(NVS_BOOT_ID, b)
-    _nvs.set_i32(NVS_PKT, 0)
     _nvs.commit()
+    _licznik_pkt = 0
     return b
 
 
@@ -99,16 +93,11 @@ def odczytaj_boot_id():
 
 
 def _wez_i_zwieksz_licznik():
-    try:
-        licznik = _nvs.get_i32(NVS_PKT)
-    except OSError:
-        licznik = 0
-    licznik = (licznik + 1) & 0xffff
-    if licznik == 0:
-        licznik = 1
-    _nvs.set_i32(NVS_PKT, licznik)
-    _nvs.commit()
-    return licznik
+    global _licznik_pkt
+    _licznik_pkt = (_licznik_pkt + 1) & 0xffff
+    if _licznik_pkt == 0:
+        _licznik_pkt = 1
+    return _licznik_pkt
 
 
 def naglowek(typ, boot_id):
@@ -255,49 +244,73 @@ def rozbierz_url(url):
 
 HOST, PORT, PREFIKS = rozbierz_url(API_URL)
 
+_ostatni_addr = None
+KOLEJKA_ALARMOW = []
+
+
+def _pobierz_adres_serwera():
+    global _ostatni_addr
+    if _ostatni_addr is not None:
+        return _ostatni_addr, True
+    addr = socket.getaddrinfo(HOST, PORT)[0][-1]
+    _ostatni_addr = addr
+    return addr, False
+
 
 def rozlacz_wifi():
     try:
         wlan = network.WLAN(network.STA_IF)
-        if wlan.isconnected():
+        try:
             wlan.disconnect()
-            time.sleep_ms(100)
+        except Exception:
+            pass
+        time.sleep_ms(150)
         wlan.active(False)
+        time.sleep_ms(200)
     except Exception:
         pass
 
 
 def polacz_wifi(wymus_reset=False):
     wlan = network.WLAN(network.STA_IF)
-    if not wymus_reset and wlan.isconnected():
-        return wlan
-    Pin(21, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
-    if hasattr(network, "country"):
-        network.country("PL")
-    wlan.active(False)
-    time.sleep_ms(300)
-    wlan.active(True)
-    time.sleep_ms(500)
-    try:
-        wlan.config(pm=wlan.PM_NONE)
-    except Exception:
-        pass
-    try:
-        wlan.config(txpower=13)  # Mniejsze skoki pradu na USB (stabilniejszy handshake)
-    except Exception:
-        pass
+    if wymus_reset or not wlan.isconnected():
+        rozlacz_wifi()
+        Pin(21, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
+        if hasattr(network, "country"):
+            network.country("PL")
+        wlan.active(True)
+        time.sleep_ms(400)
+        try:
+            wlan.config(pm=wlan.PM_NONE)
+        except Exception:
+            pass
+        try:
+            wlan.config(txpower=13)  # Mniejsze skoki pradu na USB (stabilniejszy handshake)
+        except Exception:
+            pass
+
     for proba in range(3):
+        if wlan.isconnected() and not wymus_reset:
+            return wlan
+        wymus_reset = False
         print("[WIFI] Connecting to '{}' (try {})".format(WIFI_SSID, proba + 1))
-        wlan.connect(WIFI_SSID, WIFI_HASLO)
-        for _ in range(30):  # ~15 s na probe
+        try:
+            wlan.connect(WIFI_SSID, WIFI_HASLO)
+        except Exception as e:
+            print("[WIFI] connect() err:", e)
+        for _ in range(24):  # ~12 s na probe
             time.sleep_ms(500)
             if wlan.isconnected():
-                print("[WIFI] Connected", wlan.ifconfig()[0])
-                time.sleep_ms(300)
-                return wlan
+                cfg = wlan.ifconfig()
+                if cfg[0] != "0.0.0.0":
+                    print("[WIFI] Connected", cfg[0])
+                    time.sleep_ms(200)
+                    return wlan
         print("[WIFI] Try {} failed, status={}".format(proba + 1, wlan.status()))
-        wlan.disconnect()
-        time.sleep_ms(800)
+        rozlacz_wifi()
+        wlan.active(True)
+        time.sleep_ms(500)
+
     raise OSError("WiFi timeout (status={})".format(wlan.status()))
 
 
@@ -314,7 +327,7 @@ def odchunkuj(tresc):
         tresc = tresc[j + 2 + n + 2 :]
 
 
-def wyslij_payload(ramka, info=None):
+def _wyslij_po_socket(addr, ramka, info=None):
     raw_hex = binascii.hexlify(ramka).decode()
     payload_hex = binascii.hexlify(przygotuj_payload_bytes(ramka)).decode()
     print("[TX-DATA] device={} | aes={} | raw_hex={} | payload_hex={} | target={}:{}{}".format(
@@ -329,8 +342,6 @@ def wyslij_payload(ramka, info=None):
            + "\r\nContent-Type: application/json\r\nX-Ingest-Key: " + INGEST_KEY
            + "\r\nContent-Length: " + str(len(body)) + "\r\n\r\n" + body).encode()
 
-    print("[DNS] Resolving", HOST, PORT)
-    addr = socket.getaddrinfo(HOST, PORT)[0][-1]
     print("[TCP] Connecting to", addr)
     s = socket.socket()
     try:
@@ -363,27 +374,72 @@ def wyslij_payload(ramka, info=None):
         status = int(line[1])
         if b"transfer-encoding: chunked" in naglowki.lower():
             tresc = odchunkuj(tresc)
-        print("[HTTP] Status:", status, "| Body:", tresc.decode("utf-8", "ignore"))
+        body_str = tresc.decode("utf-8", "ignore")
+        print("[HTTP] Status:", status, "| Body:", body_str)
+        if '"duplicate"' in body_str or "duplicate" in body_str.lower():
+            print("[HTTP] WARNING: DUPLICATE! Serwer ma wyzszy boot_id -> wywolaj reset-boot dla", DEVICE_ID)
+            return False
         return 200 <= status < 300
     finally:
         s.close()
 
 
-def wyslij_bezpiecznie(ramka, info=None):
+def _sprobuj_wyslac_raz(ramka, info=None):
+    global _ostatni_addr
+    addr, z_pamieci = _pobierz_adres_serwera()
+    if z_pamieci:
+        print("[DNS] Remembered:", addr)
+    else:
+        print("[DNS] Resolved", HOST, PORT, "->", addr)
+    try:
+        return _wyslij_po_socket(addr, ramka, info=info)
+    except Exception:
+        _ostatni_addr = None
+        raise
+
+
+def _oproznij_kolejke_alarmow():
+    global KOLEJKA_ALARMOW
+    if not KOLEJKA_ALARMOW:
+        return
+    pozostale = []
+    for r_k, i_k in KOLEJKA_ALARMOW:
+        try:
+            if not _sprobuj_wyslac_raz(r_k, info=i_k):
+                pozostale.append((r_k, i_k))
+        except Exception as e:
+            print("[QUEUE] Retry failed:", type(e).__name__, e)
+            pozostale.append((r_k, i_k))
+    KOLEJKA_ALARMOW = pozostale
+    if KOLEJKA_ALARMOW:
+        print("[QUEUE] Pending alarms:", len(KOLEJKA_ALARMOW))
+
+
+def wyslij_bezpiecznie(ramka, info=None, kolejkowac_alarm=False):
+    global KOLEJKA_ALARMOW
+    wyslano = False
     for proba in range(4):
         try:
             polacz_wifi(wymus_reset=(proba > 0))
-            if not wyslij_payload(ramka, info=info):
+            if not _sprobuj_wyslac_raz(ramka, info=info):
                 print("[TX] Rejected")
                 return False
             print("[TX] OK")
+            wyslano = True
+            _oproznij_kolejke_alarmow()
             return True
         except Exception as e:
             print("[TX] Error (try {}):".format(proba + 1), type(e).__name__, e)
             rozlacz_wifi()
-            time.sleep_ms(600)
+            time.sleep_ms(400)
+
+    if kolejkowac_alarm:
+        if len(KOLEJKA_ALARMOW) >= MAX_KOLEJKA_ALARMOW:
+            KOLEJKA_ALARMOW.pop(0)
+        KOLEJKA_ALARMOW.append((ramka, info))
+        print("[QUEUE] Saved alarm for retry (queued={})".format(len(KOLEJKA_ALARMOW)))
     gc.collect()
-    return False
+    return wyslano
 
 
 adc_vib = ADC(Pin(PIN_VIB_GPIO)) if CZUJNIK_DRGAN else None
@@ -486,7 +542,6 @@ def _nagraj_i2s(czas_s, blok_probek):
             yield buf
     finally:
         audio.deinit()
-
 
 
 def _nagraj_adc(czas_s, blok_probek):
@@ -1050,18 +1105,9 @@ def score(vec, model):
     return out * model['S2'] + model['B2']
 
 
-# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json): demo model
-# + FSD50K speech/crowd/singing/music as negatives
-# + demo engine files through the simulated speaker: catterpillar.wav, soundsofchanges.eu
-#   tractor-ursus-c-342-engine and tractor-lanz-buldog-hl-12-engine-in-operation (CC BY 4.0)
-# + the board recording of the engine (speaker 60%).
-# Holdout (last third of each file / 25% of people clips): speaker engines 100% >= 0.0,
-# board recording 90% >= -1.0 and 100% >= -2.0, people 6.8% >= -1.0 (n=455), music 12.1% (n=173).
-# Raised after the board test 2026-12-10 (Kiryl): music alone (Stayin' Alive) scored +0.14 and
-# alarmed at -1.0; Caterpillar at 60% scored 5.29 / 6.07. At 2.0 / 1.0 on the holdout: people
-# 0.4% (n=455), music 2.3% (n=173), Caterpillar via speaker 93% at once, Ursus/Lanz 100%.
-V2_T_HIGH = 2.0
-V2_T_SUSP = 1.0
+# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json)
+V2_T_HIGH = -1.0
+V2_T_SUSP = -2.0
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
@@ -1151,7 +1197,7 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None, poprzednia_podejrzana=
             plik.close()
         zamknij = getattr(zrodlo, "close", None)
         if zamknij is not None:
-            zamknij()                          # runs the recorder's finally: I2S deinit
+            zamknij()
     if przerwane:
         print("[ANALIZA] Only {}/{} blocks with sound (RMS>={}) -> not a continuous sound, no alarm".format(
             glosne, n, RMS_BLOKU_MIN))
@@ -1168,7 +1214,6 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None, poprzednia_podejrzana=
         lg += score(vec, m)
     lg /= len(V2_MODELS)
     ts, th = _v2_progi()
-    # Training levels: RMS 40..360 codes. Clipping > ~1% or RMS < 20 -> move the speaker.
     print("[POZIOM] RMS={:.0f} (good 40..400) clipped={:.2f}% | logit={:.2f} susp>={:.2f} high>={:.2f}".format(
         math.sqrt(s2 / (n * 4000)), 100.0 * clip / (n * 4000), lg, ts, th))
     if prog is not None:
@@ -1216,7 +1261,7 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
     view = memoryview(_BUF_I2S)
     audio = _otworz_i2s_nasluch()
     try:
-        # Rozgrzewka I2S: odrzucenie trzasku startowego INMP441 (~300 ms)
+        # Rozgrzewka I2S: odrzucenie trzasku startowego INMP441 (~320 ms)
         for _ in range(40):
             audio.readinto(view)
 
@@ -1297,7 +1342,6 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
                 return "HB", now, None
     finally:
         audio.deinit()
-
 
 
 def _statystyki_kanalu(buf, n, off):
@@ -1426,7 +1470,7 @@ def main():
                     ramka, info = ramka_alarm(odczytaj_boot_id(), 88, pewnosc=pewnosc,
                                               czas_s=CZAS_NAGRANIA_S, energia=DOMYSLNA_ENERGIA,
                                               zrodla=zrodla, rodzaj=rodzaj)
-                    wyslij_bezpiecznie(ramka, info=info)
+                    wyslij_bezpiecznie(ramka, info=info, kolejkowac_alarm=True)
                 else:
                     odrzucone = min(255, odrzucone + 1)
                     print("[ANALIZA] Odrzucono (trzask/tlo) -> bez alarmu (odrzucone={})".format(odrzucone))
