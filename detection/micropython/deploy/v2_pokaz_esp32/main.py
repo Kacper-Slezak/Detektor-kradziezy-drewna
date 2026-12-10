@@ -1,5 +1,5 @@
-# Standalone firmware: Generic ESP32 MicroPython v1.29.0
-# Protocol V3 / AES-128 ECB (toggleable), INMP441, vibration loop (no deepsleep), Burst MLP.
+# Standalone firmware: Generic ESP32 MicroPython v1.29.0 (Pycom LoPy4)
+# Protocol V3 / AES-128 ECB, INMP441 + ADC trigger -> 10s V2 MLP analysis -> Alarm/Reject.
 import machine
 from machine import Pin, I2S, ADC
 import esp32
@@ -12,30 +12,37 @@ import gc
 import math
 from array import array
 
-WIFI_SSID = "TWOJE_SSID"
-WIFI_HASLO = "TWOJE_HASLO"
+WIFI_SSID = 'ASUS_DAMIAN 1869'
+WIFI_HASLO = '12345678'
 DEVICE_ID = '70B3D57ED00D0009'
-INGEST_KEY = ""
+INGEST_KEY = 'vpjq97P5BP5bbGIJavWND5Sb1kiUW-jcJ3PzYoEVQXE'
 USE_AES = True
-AES_KEY = "00000000000000000000000000000000"
+AES_KEY = 'cbc4203c4a03f9481ef098d02d3113c8'
 API_URL = "http://srv18.mikr.us:20376"
 PIN_VIB_GPIO = 38
 PIN_I2S_SCK = 26
 PIN_I2S_WS = 25
 PIN_I2S_SD = 34
 
-# --- demo detector (v2, loudspeaker model) ---
-MIKROFON = "I2S"          # "I2S": INMP441 (pins above); "ADC": analog microphone on PIN_MIC_ADC
-PIN_MIC_ADC = 39          # analog output of the microphone (only for MIKROFON = "ADC")
-I2S_PRZESUNIECIE = 4      # I2S: 16-bit sample >> this -> 12-bit code; lower = more gain
-CZUJNIK_DRGAN = False     # True only with a vibration sensor on PIN_VIB_GPIO (GPIO 34-39 have
-                          # no internal pull-down, an unconnected pin floats and reads random 1s)
-KALIBRACJA_TLA = True     # first 10 s after power-on: quiet room, sets the background level
+# --- progi wybudzania (symulacja deepsleep w petli ciaglej) ---
+CZUJNIK_DRGAN = False         # False = chwilowo wylaczony (urwany kabel); True po naprawie
+PROG_DRGAN = 1000             # Prog drgan ADC (0..4095)
+PROBKI_DRGAN = 20             # Ile probek ADC sprawdzic w jednym oknie
+MIN_TRAFIEN_DRGAN = 1       # Ile z nich musi przekroczyc PROG_DRGAN
+PROG_DZWIEKU = 6000     # Prog szczytowy audio 16-bit (powyzej tla ~3000)
+OKNO_POTWIERDZENIA_MS = 120   # Okno (ms) na zlapanie drugiego czujnika po wybudzeniu
+CZAS_WYGASZANIA_MS = 2000     # Martwy czas po wyslaniu alarmu (ms)
+
+# --- pozostale parametry V2 / audio ---
+MIKROFON = "I2S"
+PIN_MIC_ADC = 39
+I2S_PRZESUNIECIE = 4
+KALIBRACJA_TLA = False
 
 I2S_CHANNEL = 0
 OKRES_HEARTBEAT_MS = 180000
 SOCKET_TIMEOUT_S = 20
-MIN_BOOT_ID = 77
+MIN_BOOT_ID = 2
 FIRMWARE_VER = 3
 CZAS_NAGRANIA_S = 10
 CZESTOTLIWOSC_I2S_HZ = 16000
@@ -90,7 +97,6 @@ def _wez_i_zwieksz_licznik():
 
 
 def naglowek(typ, boot_id):
-    # Naglowek wersji 3 (5 B): wersja|typ (1 B), boot_id (2 B), licznik (2 B)
     licznik = _wez_i_zwieksz_licznik()
     return struct.pack(">BHH", (WERSJA << 4) | typ, int(boot_id) & 0xffff, licznik), licznik
 
@@ -235,46 +241,31 @@ def rozbierz_url(url):
 HOST, PORT, PREFIKS = rozbierz_url(API_URL)
 
 
-def _skan_informacyjny(wlan):
-    try:
-        sieci = wlan.scan()
-        for net in sieci:
-            try:
-                ssid = net[0].decode("utf-8", "ignore")
-            except Exception:
-                ssid = str(net[0])
-            ch = net[2] if len(net) > 2 else -1
-            rssi = net[3] if len(net) > 3 else -999
-            if ssid == WIFI_SSID:
-                print("[WIFI] Found '{}' (ch={}, rssi={})".format(ssid, ch, rssi))
-                return
-        print("[WIFI] '{}' not in scan ({} APs), calling connect() directly".format(WIFI_SSID, len(sieci)))
-    except Exception as e:
-        print("[WIFI] Scan warning:", e)
-
-
 def polacz_wifi():
     wlan = network.WLAN(network.STA_IF)
     if wlan.isconnected():
         return wlan
-    Pin(21, Pin.OUT, value=0)
+    Pin(21, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
     if hasattr(network, "country"):
         network.country("PL")
     wlan.active(False)
     time.sleep_ms(300)
     wlan.active(True)
     time.sleep_ms(500)
-    _skan_informacyjny(wlan)
-    time.sleep_ms(500)
+    try:
+        wlan.config(pm=wlan.PM_NONE)
+    except Exception:
+        pass
     for proba in range(3):
         print("[WIFI] Connecting to '{}' (try {})".format(WIFI_SSID, proba + 1))
         wlan.connect(WIFI_SSID, WIFI_HASLO)
-        for _ in range(50):  # ~25 s na probe
+        for _ in range(30):  # ~15 s na probe
+            time.sleep_ms(500)
             if wlan.isconnected():
                 print("[WIFI] Connected", wlan.ifconfig()[0])
                 time.sleep_ms(300)
                 return wlan
-            time.sleep_ms(500)
+        print("[WIFI] Try {} failed, status={}".format(proba + 1, wlan.status()))
         wlan.disconnect()
         time.sleep_ms(800)
     raise OSError("WiFi timeout (status={})".format(wlan.status()))
@@ -364,16 +355,66 @@ def wyslij_bezpiecznie(ramka, info=None):
     return False
 
 
+adc_vib = ADC(Pin(PIN_VIB_GPIO)) if CZUJNIK_DRGAN else None
+if adc_vib is not None:
+    adc_vib.atten(ADC.ATTN_11DB)
+    adc_vib.width(ADC.WIDTH_12BIT)
 
-pin_vib = Pin(PIN_VIB_GPIO, mode=Pin.IN) if CZUJNIK_DRGAN else None
-V2_DRGANIA = [False]       # vibration seen during the current session
+V2_DRGANIA = [False]
 gc.collect()
-_BUF_AUDIO = bytearray(ROZMIAR_BLOKU_PROBEK * 2)   # allocated once, early: 8000 B in one piece
-_BUF_I2S = bytearray(128 * 8)
+_BUF_AUDIO = bytearray(ROZMIAR_BLOKU_PROBEK * 2)   # prealokacja 8000 B
+_BUF_I2S = bytearray(128 * 8)                      # prealokacja 1024 B
 
 
-def _vib_teraz():
-    return CZUJNIK_DRGAN and pin_vib is not None and pin_vib.value() == 1
+def _kalibruj_baze_adc(probki=64):
+    if adc_vib is None:
+        return 0
+    suma = 0
+    for _ in range(probki):
+        suma += adc_vib.read()
+        time.sleep_ms(2)
+    return suma // probki
+
+
+def _otworz_i2s_nasluch():
+    return I2S(
+        0,
+        sck=Pin(PIN_I2S_SCK),
+        ws=Pin(PIN_I2S_WS),
+        sd=Pin(PIN_I2S_SD),
+        mode=I2S.RX,
+        bits=32,
+        format=I2S.STEREO,
+        rate=CZESTOTLIWOSC_I2S_HZ,
+        ibuf=4096,
+    )
+
+
+def _zmierz_szczyt_audio(audio, view, offset):
+    n = audio.readinto(view)
+    if not n or n < 8:
+        return 0
+    limit = n - (n % 8)
+    suma = 0
+    cnt = 0
+    for i in range(offset, limit, 16):
+        raw = view[i] | (view[i + 1] << 8)
+        sp = raw - 65536 if raw >= 32768 else raw
+        suma += sp
+        cnt += 1
+    if cnt == 0:
+        return 0
+    dc = suma // cnt
+    szczyt = 0
+    for i in range(offset, limit, 16):
+        raw = view[i] | (view[i + 1] << 8)
+        sp = raw - 65536 if raw >= 32768 else raw
+        amp = sp - dc
+        if amp < 0:
+            amp = -amp
+        if amp > szczyt:
+            szczyt = amp
+    return szczyt
 
 
 def _nagraj_i2s(czas_s, blok_probek):
@@ -389,6 +430,10 @@ def _nagraj_i2s(czas_s, blok_probek):
                 sd=Pin(PIN_I2S_SD), mode=I2S.RX, bits=32,
                 format=I2S.STEREO, rate=CZESTOTLIWOSC_I2S_HZ, ibuf=8192)
     try:
+        # Odrzucenie pierwszych ~280 ms po wlaczeniu mikrofonu (trzask startowy INMP441)
+        for _ in range(35):
+            audio.readinto(view)
+
         for block in range(czas_s):
             idx = 0
             while idx < len(buf):
@@ -407,11 +452,10 @@ def _nagraj_i2s(czas_s, blok_probek):
                     buf[idx] = c & 0xFF
                     buf[idx + 1] = c >> 8
                     idx += 2
-            if _vib_teraz():
-                V2_DRGANIA[0] = True
             yield buf
     finally:
         audio.deinit()
+
 
 
 def _nagraj_adc(czas_s, blok_probek):
@@ -435,21 +479,17 @@ def _nagraj_adc(czas_s, blok_probek):
             tn = time.ticks_add(tn, okres)
             while time.ticks_diff(tn, time.ticks_us()) > 0:
                 pass
-        if _vib_teraz():
-            V2_DRGANIA[0] = True
         yield buf
 
 
 def nagraj_audio(czas_s=CZAS_NAGRANIA_S, blok_probek=ROZMIAR_BLOKU_PROBEK):
     """10 blocks of 1 s at 4 kHz as little-endian 12-bit codes (0..4095), like the LoPy ADC."""
     gc.collect()
-    V2_DRGANIA[0] = _vib_teraz()
     if MIKROFON == "ADC":
         return _nagraj_adc(czas_s, blok_probek)
     return _nagraj_i2s(czas_s, blok_probek)
 
-import math
-from array import array
+
 V2_N = 512
 V2_HALF = 256
 V2_OFFS = (0, 1000, 2000, 3000)
@@ -470,8 +510,12 @@ for _k in range(1, 39):
     if 4 <= _b < 244:
         V2_HUM[_b] = 1
 _ITEM = {'f': 4, 'H': 2, 'B': 1, 'h': 2}
+
+
 def _zeros(tc, n):
     return array(tc, bytearray(n * _ITEM[tc]))
+
+
 class V2State:
     def __init__(self):
         N = V2_N
@@ -501,41 +545,42 @@ class V2State:
             for i in range(N - lag):
                 s += self.hw[i] * self.hw[i + lag]
             self.wac[t] = s / w0
-        self.P = _zeros('f', V2_HALF + 1)          # Welch power of the current block
-        self.p1 = _zeros('f', V2_HALF + 1)         # power of one frame
-        self.L = _zeros('f', V2_HALF + 1)          # log power scratch
-        self.W = _zeros('f', V2_HALF + 1)          # whitened log spectrum, current block
-        self.Wp = _zeros('f', V2_HALF + 1)         # previous block
-        self.Wpp = _zeros('f', V2_LO1)             # block before previous (LO only)
-        self.per = _zeros('B', V2_LO1 - V2_LO0)    # bin above V2_LINE in every block so far
+        self.P = _zeros('f', V2_HALF + 1)
+        self.p1 = _zeros('f', V2_HALF + 1)
+        self.L = _zeros('f', V2_HALF + 1)
+        self.W = _zeros('f', V2_HALF + 1)
+        self.Wp = _zeros('f', V2_HALF + 1)
+        self.Wpp = _zeros('f', V2_LO1)
+        self.per = _zeros('B', V2_LO1 - V2_LO0)
         self.tb2 = 0.0
         self.tbm = 0.0
-        self.wf = _zeros('f', 4 * (V2_LO1 - V2_LO0))  # whitened LO of 4 frames
-        self.Wsum = _zeros('f', V2_HI1 - V2_LO0)   # sum over blocks of W[4..243]
-        self.B = _zeros('f', 15 * V2_MAXB)         # band shape per block
-        self.sc = _zeros('f', 5 * V2_MAXB)         # harm, flat, env, lowhi, tf_lo per block
-        self.lv = _zeros('f', V2_MAXB)             # log block RMS
+        self.wf = _zeros('f', 4 * (V2_LO1 - V2_LO0))
+        self.Wsum = _zeros('f', V2_HI1 - V2_LO0)
+        self.B = _zeros('f', 15 * V2_MAXB)
+        self.sc = _zeros('f', 5 * V2_MAXB)
+        self.lv = _zeros('f', V2_MAXB)
         self.imp = 0.0
         self.frr = 0.0
         self.e = _zeros('f', 124)
-        self.fbp = _zeros('f', 15)                 # previous frame band logs
-        self.fbc = _zeros('f', 15)                 # current frame band logs
-        self.md1 = _zeros('f', 15)                 # sum of d, d^2 per band
+        self.fbp = _zeros('f', 15)
+        self.fbc = _zeros('f', 15)
+        self.md1 = _zeros('f', 15)
         self.md2 = _zeros('f', 15)
-        self.mr1 = _zeros('f', 15)                 # sum of rel, rel^2 per band
+        self.mr1 = _zeros('f', 15)
         self.mr2 = _zeros('f', 15)
-        self.mrs = _zeros('f', 15)                 # shift (first frame) for stable variance
+        self.mrs = _zeros('f', 15)
         self.mls = 0.0
         self.mda = 0.0
         self.ml1 = 0.0
         self.ml2 = 0.0
         self.nf = 0
-        self.es = _zeros('f', 124)                 # sorted copy for the median
+        self.es = _zeros('f', 124)
         self.nb = 0
         self.tb_lo = 0.0
         self.tb_hi = 0.0
         self.wsd = 0.0
         self.cosb = 0.0
+
     def _fft(self):
         re = self.re
         im = self.im
@@ -562,6 +607,7 @@ class V2State:
                     re[i] += r
                     im[i] += q
             w *= 2
+
     def _whiten(self, src, dst, k0, k1):
         L = self.L
         a0 = k0 - V2_WH
@@ -595,6 +641,7 @@ class V2State:
             while hi < nhi:
                 hi += 1
                 s += L[hi]
+
     @staticmethod
     def _corr(a, ao, b, bo, n):
         sa = 0.0
@@ -614,6 +661,7 @@ class V2State:
             saa += x * x
             sbb += y * y
         return sab / (math.sqrt(saa * sbb) + 1e-9)
+
     def add_block(self, blk):
         if self.nb >= V2_MAXB:
             return
@@ -788,6 +836,7 @@ class V2State:
         for k in range(V2_HALF + 1):
             self.Wp[k] = W[k]
         self.nb = b + 1
+
     def _frame_mod(self):
         p1 = self.p1
         fbc = self.fbc
@@ -821,6 +870,7 @@ class V2State:
                 self.mda += dd if dd > 0.0 else -dd
             fbp[q] = fbc[q]
         self.nf += 1
+
     def _whiten_frame(self, fi):
         nlo = V2_LO1 - V2_LO0
         W = self.W
@@ -828,6 +878,7 @@ class V2State:
         o = fi * nlo
         for k in range(V2_LO0, V2_LO1):
             self.wf[o + k - V2_LO0] = W[k]
+
     def session_vector(self):
         nb = self.nb
         if nb < 2:
@@ -939,6 +990,8 @@ class V2State:
         x = self.ml2 / nf - mm * mm
         v.append(math.sqrt(x if x > 0.0 else 0.0))
         return v
+
+
 def score(vec, model):
     mu = model['MU']
     sd = model['SD']
@@ -969,18 +1022,17 @@ def score(vec, model):
 V2_T_HIGH = 2.0175
 V2_T_SUSP = -1.0763
 V2_TRYB_POKAZ = True
-V2_PO_ALARMIE_MS = 60000        # after an alarm: listen again only after this pause
+V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
     dict(MU=(0.0829001, 0.361223, 0.632654, 0.680167, 0.585609, 0.423948, 0.297029, 0.17188, 0.025602, -0.169954, -0.335873, -0.480564, -0.639751, -0.75689, -0.87798, 0.629918, 0.614105, 0.557009, 0.527941, 0.505688, 0.461679, 0.452478, 0.435247, 0.443642, 0.450444, 0.458874, 0.46392, 0.479845, 0.497166, 0.504501, 0.370258, 0.0627584, 0.470496, 0.100559, -0.152277, 0.356088, -0.718512, 0.659103, 0.219527, 0.0983926, 0.378311, 0.154404, 0.655408, 0.716665, 5.82163, 5.06526, 1.85935, 0.34385, 0.246328, 0.0807123, 0.510866, 0.446997, 1.52331, 4.81682, 2.74484, 1.02338, 404.003, 0.20716, 1.36322, 1.44898, 1.36103, 1.35857, 1.3712, 1.36654, 1.39665, 1.41387, 1.43374, 1.44084, 1.44122, 1.43057, 1.43167, 1.41104, 1.39252, 0.904085, 0.898628, 0.805424, 0.758674, 0.725745, 0.657563, 0.639691, 0.616193, 0.612607, 0.620185, 0.625392, 0.6269, 0.644273, 0.658539, 0.669885, 1.04947, 1.24855,), SD=(1.89599, 1.62558, 1.46165, 1.29765, 1.12336, 0.95613, 0.900688, 0.858373, 0.865149, 0.929205, 1.04466, 1.13692, 1.20381, 1.27477, 1.35264, 0.427423, 0.395512, 0.373907, 0.350577, 0.345, 0.319365, 0.329396, 0.327047, 0.354531, 0.362664, 0.36992, 0.36766, 0.381508, 0.40143, 0.408141, 0.115237, 0.0375316, 0.22173, 0.0762329, 0.649251, 0.273011, 1.84054, 0.552557, 0.210568, 0.0495468, 0.269935, 0.18719, 0.164899, 0.279883, 5.74762, 11.2139, 4.42638, 0.274079, 0.232923, 0.0878854, 0.565659, 0.498444, 1.47117, 7.65719, 8.30552, 1.81849, 468.205, 0.17694, 0.840711, 0.864877, 0.884363, 0.89827, 0.909272, 0.943296, 0.997293, 1.03075, 1.04744, 1.0528, 1.08312, 1.09072, 1.09098, 1.08484, 1.0914, 0.407013, 0.374423, 0.352212, 0.324869, 0.318718, 0.301072, 0.317821, 0.324948, 0.34243, 0.344267, 0.361224, 0.367794, 0.374834, 0.393106, 0.405224, 0.688288, 1.0232,), W1=binascii.a2b_base64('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'), S1=0.00455821, B1=(-0.0317925, -0.0600658, -0.179374, -0.191209, 0.118755, -0.161357, -0.166199, 0.0784991, -0.282943, -0.406031, -0.141273, -0.343843, -0.441744, 0.213934, 0.00237953, -0.217341, 0.0455441, -0.0600918, 0.325391, -0.400734, 0.19012, -0.235445, -0.131073, -0.0328113, -0.110143, 0.255371, 0.11032, -0.342636, 0.00254537, 0.198998, -0.590541, -0.181406, 0.0495929, -0.227711, -0.0223067, -0.130091, -0.369352, 0.0705197, 0.0961805, -0.163985, 0.29439, -0.217962, -0.362641, 0.0126627, -0.117232, -0.969308, -0.852729, -0.0942918, -0.0503758, -0.0538902, 0.235403, 0.376842, -0.0161753, -0.00652346, -0.663324, 0.0252023, 0.167653, 0.00472063, 0.361006, -0.164669, -0.221972, 0.192224, 0.420019, -0.0188862,), W2=binascii.a2b_base64('apNJkJhRaVW0WrCfvVqSVY2fxJeMU2Cup2KJlalwmaeyplmqqbJnWkqmt7tJvI6rWDSWgV8+k3lXiHmDnVtqHw=='), S2=0.0113666, B2=0.00887522),
 )
-V2_OSTATNI = [0.0, False]       # last session: mean logit, suspicious
-V2_TLO = [None]                 # logit of the room background (calibrated at power-on)
-V2_MARGINES_SUSP = 1.5          # suspicious only this far above the background
+V2_OSTATNI = [0.0, False]
+V2_TLO = [None]
+V2_MARGINES_SUSP = 1.5
 V2_MARGINES_HIGH = 2.5
 
 
 def _v2_progi():
-    """(T_SUSP, T_HIGH) raised above the calibrated background."""
     if V2_TLO[0] is None:
         return V2_T_SUSP, V2_T_HIGH
     t = V2_TLO[0]
@@ -993,9 +1045,6 @@ def _v2_sig(x):
 
 
 def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
-    """Record one session (nagraj_audio) and score it.
-    Returns (czy_alarm, event_type, confidence); V2_OSTATNI holds the logit and whether
-    the session is suspicious enough to be confirmed by a second one."""
     st = V2State()
     n = 0
     for blk in nagraj_audio():
@@ -1025,110 +1074,137 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
     return czy, (1 if czy else 0), conf
 
 
-def v2_bench(n_blokow=10):
-    """REPL: import main; main.v2_bench()  -> ms per 1 s block and free heap, no Wi-Fi."""
-    gc.collect()
-    print("V2_HEAP_START", gc.mem_free() if hasattr(gc, "mem_free") else -1)
-    st = V2State()
-    blk = bytearray(8000)
-    x = 12345
-    for i in range(4000):
-        x = (1103515245 * x + 12345) & 0x7FFFFFFF
-        v = 2048 + int(300.0 * math.sin(2.0 * math.pi * 45.0 * i / 4000.0)) + (x % 61) - 30
-        blk[2 * i] = v & 0xFF
-        blk[2 * i + 1] = (v >> 8) & 0xFF
-    gc.collect()
-    print("V2_HEAP_STATE", gc.mem_free() if hasattr(gc, "mem_free") else -1)
-    for b in range(n_blokow):
-        t0 = time.ticks_ms()
-        st.add_block(blk)
-        print("V2_BLOCK_MS", b, time.ticks_diff(time.ticks_ms(), t0))
-    t0 = time.ticks_ms()
-    vec = st.session_vector()
-    lg = 0.0
-    for m in V2_MODELS:
-        lg += score(vec, m)
-    print("V2_SCORE_MS", time.ticks_diff(time.ticks_ms(), t0), "logit", lg / len(V2_MODELS))
-    gc.collect()
-    print("V2_HEAP_END", gc.mem_free() if hasattr(gc, "mem_free") else -1)
-
-
-
-def v2_decyzja(lg, vib, poprzednia_podejrzana):
-    """Alarm on sound alone (high logit, or two suspicious sessions in a row);
-    vibration only adds evidence: suspicious sound + vibration -> alarm at once.
-    Vibration without a suspicious sound never alarms.  Returns (alarm, suspicious, confidence)."""
-    ts, th = _v2_progi()
-    susp = lg >= ts
-    alarm = lg >= th or (susp and (vib or poprzednia_podejrzana))
-    conf = int(round(100.0 * _v2_sig(lg - th + 2.0)))
-    if vib and susp:
-        conf += 10
-    return alarm, susp, max(0, min(100, conf))
-
-
-def _v2_wyslij_alarm(conf, vib):
+def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
+    print("[LOOP] Watching ADC GPIO{} (drgania={}, thr={}) + Audio I2S (thr={})".format(
+        PIN_VIB_GPIO, CZUJNIK_DRGAN, PROG_DRGAN, PROG_DZWIEKU
+    ))
+    offset = I2S_CHANNEL * 4 + 2
+    view = memoryview(_BUF_I2S)
+    audio = _otworz_i2s_nasluch()
     try:
-        ramka, info = ramka_alarm(odczytaj_boot_id(), 88, pewnosc=conf, czas_s=CZAS_NAGRANIA_S,
-                                  energia=DOMYSLNA_ENERGIA, zrodla=1 | (2 if vib else 0), rodzaj=1)
-        wyslij_bezpiecznie(ramka, info=info)
-    except Exception as e:
-        print("[ALARM] Error:", e)
+        # Rozgrzewka I2S: odrzucenie trzasku startowego INMP441 (~300 ms)
+        for _ in range(40):
+            audio.readinto(view)
 
+        ostatni_log = time.ticks_ms()
+        max_audio_5s = 0
 
-def _v2_heartbeat_jesli_trzeba(ostatni_hb):
-    now = time.ticks_ms()
-    if time.ticks_diff(now, ostatni_hb) < OKRES_HEARTBEAT_MS:
-        return ostatni_hb
-    try:
-        ramka, info = ramka_heartbeat(odczytaj_boot_id(), 88)
-        wyslij_bezpiecznie(ramka, info=info)
-    except Exception as e:
-        print("[HEARTBEAT] Error:", e)
-    return now
+        while True:
+            max_delta = 0
+            vib_hits = 0
+            if CZUJNIK_DRGAN and adc_vib is not None:
+                for _ in range(PROBKI_DRGAN):
+                    delta = adc_vib.read() - baza_adc
+                    if delta < 0:
+                        delta = -delta
+                    if delta > max_delta:
+                        max_delta = delta
+                    if delta >= PROG_DRGAN:
+                        vib_hits += 1
+                    time.sleep_ms(2)
+
+            szczyt_audio = _zmierz_szczyt_audio(audio, view, offset)
+            if szczyt_audio > max_audio_5s:
+                max_audio_5s = szczyt_audio
+
+            now = time.ticks_ms()
+            if time.ticks_diff(now, ostatni_log) >= 5000:
+                print("[MIC] peak={} | max_5s={} (thr={})".format(
+                    szczyt_audio, max_audio_5s, PROG_DZWIEKU
+                ))
+                ostatni_log = now
+                max_audio_5s = 0
+
+            vib_hit = CZUJNIK_DRGAN and (vib_hits >= MIN_TRAFIEN_DRGAN)
+            aud_hit = szczyt_audio >= PROG_DZWIEKU
+
+            if vib_hit or aud_hit:
+                koniec_okna = time.ticks_add(time.ticks_ms(), OKNO_POTWIERDZENIA_MS)
+                while time.ticks_diff(koniec_okna, time.ticks_ms()) > 0:
+                    if CZUJNIK_DRGAN and adc_vib is not None:
+                        okno_hits = 0
+                        for _ in range(PROBKI_DRGAN):
+                            delta = adc_vib.read() - baza_adc
+                            if delta < 0:
+                                delta = -delta
+                            if delta > max_delta:
+                                max_delta = delta
+                            if delta >= PROG_DRGAN:
+                                okno_hits += 1
+                            time.sleep_ms(1)
+                        if okno_hits >= MIN_TRAFIEN_DRGAN:
+                            vib_hit = True
+                    s_a = _zmierz_szczyt_audio(audio, view, offset)
+                    if s_a > szczyt_audio:
+                        szczyt_audio = s_a
+                    if szczyt_audio >= PROG_DZWIEKU:
+                        aud_hit = True
+
+                return "TRIGGER", ostatni_hb_ms, (vib_hit, aud_hit, max_delta, szczyt_audio)
+
+            if time.ticks_diff(now, ostatni_hb_ms) >= OKRES_HEARTBEAT_MS:
+                return "HB", now, None
+    finally:
+        audio.deinit()
+
 
 
 def main():
-    print("[START] Demo detector v2, mic:", MIKROFON, "vibration sensor:", CZUJNIK_DRGAN)
+    print("[START] Trigger -> Analyze (V2 MLP) loop, min boot_id:", MIN_BOOT_ID)
+    baza_adc = _kalibruj_baze_adc()
+    print("[ADC] Baseline GPIO{}: {} (enabled={}, thr={})".format(
+        PIN_VIB_GPIO, baza_adc, CZUJNIK_DRGAN, PROG_DRGAN
+    ))
+
     try:
         ramka, info = ramka_boot(boot_id=nastepny_boot_id(), bateria=88,
                                  firmware=FIRMWARE_VER, przyczyna=1)
         wyslij_bezpiecznie(ramka, info=info)
     except Exception as e:
         print("[BOOT] Error:", e)
+
     ostatni_hb = time.ticks_ms()
-    if KALIBRACJA_TLA:
-        print("[CALIB] 10 s of the quiet room, keep the speaker silent")
-        try:
-            analizuj_sygnaly(True, False)
-            V2_TLO[0] = V2_OSTATNI[0]
-            print("[CALIB] background logit", V2_TLO[0], "thresholds", _v2_progi())
-        except Exception as e:
-            print("[CALIB] Error:", e)
-    poprzednia = False
+    odrzucone = 0
+
     while True:
-        ostatni_hb = _v2_heartbeat_jesli_trzeba(ostatni_hb)
+        zdarzenie, ostatni_hb, dane = _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb, baza_adc)
+        if zdarzenie == "TRIGGER":
+            vib_hit, aud_hit, max_delta, szczyt_audio = dane
+            print("[WAKE] Triggered (vib={}, audio_peak={}) -> starting {}s analysis...".format(
+                vib_hit, szczyt_audio, CZAS_NAGRANIA_S
+            ))
+            try:
+                czy_alarm, rodzaj, pewnosc = analizuj_sygnaly(aud_hit, vib_hit)
+                lg = V2_OSTATNI[0]
+                print("[ANALIZA] logit={:.2f} | alarm={} | pewnosc={}".format(
+                    lg, czy_alarm, pewnosc
+                ))
+                if czy_alarm:
+                    zrodla = (1 if aud_hit else 0) | (2 if vib_hit else 0)
+                    ramka, info = ramka_alarm(odczytaj_boot_id(), 88, pewnosc=pewnosc,
+                                              czas_s=CZAS_NAGRANIA_S, energia=DOMYSLNA_ENERGIA,
+                                              zrodla=zrodla, rodzaj=rodzaj)
+                    wyslij_bezpiecznie(ramka, info=info)
+                else:
+                    odrzucone = min(255, odrzucone + 1)
+                    print("[ANALIZA] Odrzucono (trzask/tlo) -> bez alarmu (odrzucone={})".format(odrzucone))
+            except Exception as e:
+                print("[ANALIZA] Error:", e)
+
+            time.sleep_ms(CZAS_WYGASZANIA_MS)
+            baza_adc = _kalibruj_baze_adc()
+
+        elif zdarzenie == "HB":
+            print("[TIMER] HEARTBEAT (odrzucone={})".format(odrzucone))
+            try:
+                ramka, info = ramka_heartbeat(odczytaj_boot_id(), 88, odrzucone=odrzucone)
+                if wyslij_bezpiecznie(ramka, info=info):
+                    odrzucone = 0
+            except Exception as e:
+                print("[HEARTBEAT] Error:", e)
+
         gc.collect()
-        try:
-            analizuj_sygnaly(True, False)
-        except Exception as e:
-            print("[DET] Error:", e)
-            time.sleep_ms(1000)
-            continue
-        lg = V2_OSTATNI[0]
-        vib = V2_DRGANIA[0]
-        alarm, susp, conf = v2_decyzja(lg, vib, poprzednia)
-        print("[DET] logit %.2f thresholds %s suspicious %s vibration %s -> %s"
-              % (lg, _v2_progi(), susp, vib, "ALARM" if alarm else ("SUSPICIOUS" if susp else "background")))
-        if alarm:
-            _v2_wyslij_alarm(conf, vib)
-            poprzednia = False
-            t0 = time.ticks_ms()
-            while time.ticks_diff(time.ticks_ms(), t0) < V2_PO_ALARMIE_MS:
-                ostatni_hb = _v2_heartbeat_jesli_trzeba(ostatni_hb)
-                time.sleep_ms(500)
-        else:
-            poprzednia = susp
+        print("[MEM] Free:", gc.mem_free())
 
 
 if __name__ == "__main__":
