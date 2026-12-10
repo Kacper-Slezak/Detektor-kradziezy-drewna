@@ -48,18 +48,24 @@ All features are ratios or correlations, so the microphone gain does not change 
 
 ## Demo firmware for a generic ESP32
 
-`TG_VARIANT=pokaz_esp32 ../.venv/bin/python build_main.py` writes `deploy/v2_pokaz_esp32/main.py`
-for MicroPython 1.29 on a generic ESP32. It takes the transport from `firmware/main4.py`
-(Wi-Fi, protocol V3, AES-128, NVS `boot_id`, heartbeat) and adds the demo model.
+`deploy/v2_pokaz_esp32/main.py` runs on a generic ESP32 with MicroPython 1.29. It uses the
+transport from `firmware/main4.py` (Wi-Fi, protocol V3, AES-128, NVS `boot_id`, heartbeat) and the
+demo model. The file is now edited by hand. `build_main.py` (`TG_VARIANT=pokaz_esp32`) builds an older
+continuous-listening version and would overwrite it.
 
-- It listens continuously in 10 s sessions. There is no deep sleep and no wake pin.
-- The first session after power-on measures the room background.
-- It alarms on sound alone: a high logit, or two suspicious sessions in a row.
-- The vibration sensor is optional (`CZUJNIK_DRGAN`). With it, a suspicious sound plus vibration
-  alarms at once. Vibration without a suspicious sound never alarms.
-- Microphone: INMP441 over I2S (`MIKROFON = "I2S"`) or analog on `PIN_MIC_ADC` (`MIKROFON = "ADC"`).
-- Credentials are placeholders. Fill in `WIFI_SSID`, `WIFI_HASLO`, `INGEST_KEY` and `AES_KEY`
-  (the server's `FRAME_AES_KEY`) before flashing, and do not commit them.
+- It waits for a loud sound: I2S peak above `PROG_DZWIEKU`, or vibration. Then it records one
+  10 s session and scores it.
+- A high logit alarms at once. A suspicious logit with `DRUGA_SESJA = True` starts a second session
+  straight away, and a second suspicious result alarms. On simulated speaker recordings this
+  raises detection from about 50% to about 90%.
+- The vibration sensor is optional (`CZUJNIK_DRGAN`). A suspicious sound plus vibration alarms at once.
+- Each session prints `[POZIOM] RMS=… clipped=…% | logit=…`. The model was trained at RMS 40..360
+  codes. Clipping above about 1% means the speaker is too close or too loud.
+- `ZAPIS_NAGRANIA = True` saves each session to `nagranie.raw` on the board (80 kB). Copy it with
+  `mpremote connect COM4 cp :nagranie.raw .` and run `python ocen_nagranie.py nagranie.raw` to see
+  the level, energy per band and the same logit as the board.
+- Credentials are read from `sekrety.py`, which is not in git. Copy `sekrety_przyklad.py`, fill it
+  in and upload it next to `main.py`. Without it, the file falls back to placeholders.
 
 ## Reproduce
 

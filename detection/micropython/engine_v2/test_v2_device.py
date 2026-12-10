@@ -252,6 +252,13 @@ def load_esp32_main(path, name='fw_esp32'):
         def __init__(self, *a, **k):
             pass
 
+        def readinto(self, view):                         # silent microphone: zeros
+            view[:] = bytes(len(view))
+            return len(view)
+
+        def deinit(self):
+            pass
+
     class NVS:
         def __init__(self, ns):
             self.d = {}
@@ -280,6 +287,9 @@ def load_esp32_main(path, name='fw_esp32'):
         if not hasattr(_time, nm):
             setattr(_time, nm, fn)
     sys.modules.update(machine=machine, esp32=esp32, network=network)
+    import gc
+    if not hasattr(gc, 'mem_free'):
+        gc.mem_free = lambda: -1
     spec = importlib.util.spec_from_file_location(name, str(path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -304,7 +314,6 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         m = self.mod
         m.V2_TLO[0] = None
         m.CZUJNIK_DRGAN = False
-        m.pin_vib = None
 
     def test_no_credentials_from_main4(self):
         import re
@@ -322,7 +331,7 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         s16 = rng.integers(-40000, 40000, 16000).clip(-32768, 32767)     # (16000,) 1 s at 16 kHz
         frames = np.zeros((16000, 4), dtype='<i2')                       # (L32, R32) as int16 halves
         frames[:, 1] = s16                                               # left channel, upper 16 bits
-        raw = frames.tobytes()
+        raw = bytes(35 * 1024) + frames.tobytes()                       # warm-up reads come first
 
         class FakeI2S:
             RX, STEREO = 0, 3
@@ -347,16 +356,51 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         want = np.clip((s16[::4] >> m.I2S_PRZESUNIECIE) + 2048, 0, 4095)
         np.testing.assert_array_equal(got, want)
 
+    def _mic_test_output(self, left, right):
+        """Run _test_mikrofonu on a fake I2S with the given upper-16-bit samples per channel."""
+        import contextlib
+        import io
+        m = self.mod
+        frames = np.zeros((2048, 4), dtype='<i2')                       # (frames, L lo/hi, R lo/hi)
+        frames[:, 1], frames[:, 3] = left, right
+        raw = frames.tobytes()
+
+        class FakeI2S:
+            RX, STEREO = 0, 3
+
+            def __init__(self, *a, **k):
+                self.pos = 0
+
+            def readinto(self, view):
+                n = len(view)
+                for i in range(n):
+                    view[i] = raw[(self.pos + i) % len(raw)]
+                self.pos += n
+                return n
+
+            def deinit(self):
+                pass
+        real, m.I2S = m.I2S, FakeI2S
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                m._test_mikrofonu(czas_ms=40)
+        finally:
+            m.I2S = real
+        return out.getvalue()
+
+    def test_mic_selftest(self):
+        noise = np.random.default_rng(1).integers(-800, 800, 2048)
+        self.assertIn('no data on both channels', self._mic_test_output(0, 0))
+        self.assertIn('set I2S_CHANNEL = 1', self._mic_test_output(0, noise))
+        ok = self._mic_test_output(noise, 0)
+        self.assertIn('[TEST MIC] OK', ok)
+        self.assertIn('PROG_DZWIEKU', ok)
+
     def test_vibration_optional(self):
         m = self.mod
-
-        class P:
-            def value(self):
-                return 1
-        m.pin_vib = P()
-        self.assertFalse(m._vib_teraz())                 # sensor disabled: pin ignored
-        m.CZUJNIK_DRGAN = True
-        self.assertTrue(m._vib_teraz())
+        self.assertIsNone(m.adc_vib)                     # sensor disabled: ADC never opened
+        self.assertEqual(m._kalibruj_baze_adc(), 0)
 
     def test_decision(self):
         m = self.mod
@@ -370,7 +414,7 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         self.assertGreater(m.v2_decyzja(mid, True, False)[2], m.v2_decyzja(mid, False, True)[2])
 
     def test_end_to_end_alarm_frame(self):
-        """Power-on: calibration on a quiet room, then an engine -> ALARM frame the backend decodes."""
+        """Sound trigger -> suspicious session -> second session confirms -> ALARM frame the backend decodes."""
         import importlib.util
         from pathlib import Path
         dec_path = Path(__file__).resolve().parents[3] / 'backend' / 'app' / 'protocol' / 'decoder.py'
@@ -379,23 +423,29 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         spec.loader.exec_module(dec)
         m = self.mod
         import firmware_runner
-        sessions = [_session(7, 'noise'), _session(6, 'engine'), _session(6, 'engine')]
+        sessions = [_session(6, 'engine'), _session(6, 'engine')]
         sent = []
+        trig = [0]
+
+        def fake_wait(hb, base):
+            trig[0] += 1
+            if trig[0] > 1:
+                raise KeyboardInterrupt                   # stop the endless loop
+            return "TRIGGER", hb, (False, True, 0, 9000)
 
         def fake_rec(*a, **k):
-            if not sessions:
-                raise KeyboardInterrupt                   # stop the endless loop
             for b in firmware_runner.adc_blocks(sessions.pop(0)):
                 yield b
-        saved = (m.nagraj_audio, m.wyslij_bezpiecznie, m.V2_PO_ALARMIE_MS)
+        saved = (m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat)
         m.nagraj_audio = fake_rec
         m.wyslij_bezpiecznie = lambda ramka, info=None: sent.append((bytes(ramka), info)) or True
-        m.V2_PO_ALARMIE_MS = 0
+        m._poczekaj_na_czujniki_lub_heartbeat = fake_wait
         try:
             with self.assertRaises(KeyboardInterrupt):
                 m.main()
         finally:
-            m.nagraj_audio, m.wyslij_bezpiecznie, m.V2_PO_ALARMIE_MS = saved
+            m.nagraj_audio, m.wyslij_bezpiecznie, m._poczekaj_na_czujniki_lub_heartbeat = saved
+        self.assertEqual(sessions, [])                    # logit 0.66 < T_HIGH: second session confirmed
         frames = [dec.decode(r) for r, _ in sent]
         kinds = [f.header.msg_type.name for f in frames]
         self.assertEqual(kinds[0], 'BOOT')
@@ -404,5 +454,4 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         self.assertEqual(a.header.version, 3)
         self.assertEqual(a.sources, ['microphone'])                  # no vibration sensor
         self.assertGreater(a.confidence, 50)
-        self.assertTrue(m.V2_TLO[0] is not None)
         self.assertEqual(len(m.przygotuj_payload_bytes(sent[kinds.index('ALARM')][0])), 16)  # AES block

@@ -29,7 +29,10 @@ CZUJNIK_DRGAN = False         # False = chwilowo wylaczony (urwany kabel); True 
 PROG_DRGAN = 1000             # Prog drgan ADC (0..4095)
 PROBKI_DRGAN = 20             # Ile probek ADC sprawdzic w jednym oknie
 MIN_TRAFIEN_DRGAN = 1       # Ile z nich musi przekroczyc PROG_DRGAN
-PROG_DZWIEKU = 6000     # Prog szczytowy audio 16-bit (powyzej tla ~3000)
+PROG_DZWIEKU = 1500      # Peak (16-bit, DC removed) that starts a 10 s analysis. Low on purpose:
+                         # the model decides. Set it ~1.5x the background peak from [TEST MIC].
+LOGI = True              # detailed logs in the terminal (mpremote / Thonny)
+LOG_CO_MS = 1000         # [MIC] line every this many ms while waiting
 OKNO_POTWIERDZENIA_MS = 120   # Okno (ms) na zlapanie drugiego czujnika po wybudzeniu
 CZAS_WYGASZANIA_MS = 2000     # Martwy czas po wyslaniu alarmu (ms)
 
@@ -38,6 +41,10 @@ MIKROFON = "I2S"
 PIN_MIC_ADC = 39
 I2S_PRZESUNIECIE = 4
 KALIBRACJA_TLA = False
+DRUGA_SESJA = True        # suspicious (not high) session -> listen once more at once; alarm if
+                          # suspicious again (two in a row). Speaker tests: ~50% -> ~90% detected
+ZAPIS_NAGRANIA = False    # True: each session's 12-bit codes -> /nagranie.raw (80 kB) for the PC:
+                          #   mpremote connect COM4 cp :nagranie.raw .   then engine_v2/ocen_nagranie.py
 
 I2S_CHANNEL = 0
 OKRES_HEARTBEAT_MS = 180000
@@ -1044,14 +1051,60 @@ def _v2_sig(x):
     return 1.0 / (1.0 + math.exp(-x))
 
 
-def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
+def v2_decyzja(lg, vib, poprzednia_podejrzana):
+    """Alarm on sound alone (high logit, or two suspicious sessions in a row);
+    vibration only adds evidence: suspicious sound + vibration -> alarm at once.
+    Vibration without a suspicious sound never alarms.  Returns (alarm, suspicious, confidence)."""
+    ts, th = _v2_progi()
+    susp = lg >= ts
+    alarm = lg >= th or (susp and (vib or poprzednia_podejrzana))
+    conf = int(round(100.0 * _v2_sig(lg - th + 2.0)))
+    if vib and susp:
+        conf += 10
+    return alarm, susp, max(0, min(100, conf))
+
+
+def _poziom_bloku(blk):
+    """(sum of squares around 2048, clipped samples) of one block of 12-bit LE codes."""
+    s2 = 0
+    clip = 0
+    for i in range(0, len(blk), 2):
+        c = blk[i] | (blk[i + 1] << 8)
+        if c <= 0 or c >= 4095:
+            clip += 1
+        c -= 2048
+        s2 += c * c
+    return s2, clip
+
+
+def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None, poprzednia_podejrzana=False):
     st = V2State()
     n = 0
-    for blk in nagraj_audio():
-        if len(blk) != 8000:
-            raise ValueError("blk")
-        st.add_block(blk)
-        n += 1
+    s2 = 0
+    clip = 0
+    plik = None
+    if ZAPIS_NAGRANIA:
+        try:
+            plik = open("nagranie.raw", "wb")
+        except Exception as e:
+            print("[NAGRANIE] Error:", e)
+    try:
+        for blk in nagraj_audio():
+            if len(blk) != 8000:
+                raise ValueError("blk")
+            if plik is not None:
+                plik.write(blk)
+            a, b = _poziom_bloku(blk)
+            s2 += a
+            clip += b
+            if LOGI:
+                print("[BLOK {}] RMS={:.0f} clipped={} (codes 12-bit, good RMS 40..400)".format(
+                    n + 1, math.sqrt(a / 4000), b))
+            st.add_block(blk)
+            n += 1
+    finally:
+        if plik is not None:
+            plik.close()
     if n < 2:
         raise RuntimeError("No audio")
     vec = st.session_vector()
@@ -1062,16 +1115,44 @@ def analizuj_sygnaly(mic_aktywny, vib_aktywny, prog=None):
         lg += score(vec, m)
     lg /= len(V2_MODELS)
     ts, th = _v2_progi()
-    susp = lg >= ts
+    # Training levels: RMS 40..360 codes. Clipping > ~1% or RMS < 20 -> move the speaker.
+    print("[POZIOM] RMS={:.0f} (good 40..400) clipped={:.2f}% | logit={:.2f} susp>={:.2f} high>={:.2f}".format(
+        math.sqrt(s2 / (n * 4000)), 100.0 * clip / (n * 4000), lg, ts, th))
+    if prog is not None:
+        th = prog
+    czy, susp, conf = v2_decyzja(lg, vib_aktywny, poprzednia_podejrzana)
+    czy = czy or lg >= th
     V2_OSTATNI[0] = lg
     V2_OSTATNI[1] = susp
-    hi = th if prog is None else prog
-    czy = lg >= hi or (vib_aktywny and susp)
-    conf = int(round(100.0 * _v2_sig(lg)))
-    if vib_aktywny and czy:
-        conf += 10
-    conf = max(0, min(100, conf))
     return czy, (1 if czy else 0), conf
+
+
+def v2_bench(n_blokow=10):
+    """REPL: import main; main.v2_bench()  -> ms per 1 s block and free heap, no Wi-Fi."""
+    gc.collect()
+    print("V2_HEAP_START", gc.mem_free() if hasattr(gc, "mem_free") else -1)
+    st = V2State()
+    blk = bytearray(8000)
+    x = 12345
+    for i in range(4000):
+        x = (1103515245 * x + 12345) & 0x7FFFFFFF
+        v = 2048 + int(300.0 * math.sin(2.0 * math.pi * 45.0 * i / 4000.0)) + (x % 61) - 30
+        blk[2 * i] = v & 0xFF
+        blk[2 * i + 1] = (v >> 8) & 0xFF
+    gc.collect()
+    print("V2_HEAP_STATE", gc.mem_free() if hasattr(gc, "mem_free") else -1)
+    for b in range(n_blokow):
+        t0 = time.ticks_ms()
+        st.add_block(blk)
+        print("V2_BLOCK_MS", b, time.ticks_diff(time.ticks_ms(), t0))
+    t0 = time.ticks_ms()
+    vec = st.session_vector()
+    lg = 0.0
+    for m in V2_MODELS:
+        lg += score(vec, m)
+    print("V2_SCORE_MS", time.ticks_diff(time.ticks_ms(), t0), "logit", lg / len(V2_MODELS))
+    gc.collect()
+    print("V2_HEAP_END", gc.mem_free() if hasattr(gc, "mem_free") else -1)
 
 
 def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
@@ -1088,6 +1169,7 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
 
         ostatni_log = time.ticks_ms()
         max_audio_5s = 0
+        n_okien = n_ponad = n_zero = 0
 
         while True:
             max_delta = 0
@@ -1107,13 +1189,23 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
             if szczyt_audio > max_audio_5s:
                 max_audio_5s = szczyt_audio
 
+            n_okien += 1
+            if szczyt_audio == 0:
+                n_zero += 1
+            if szczyt_audio >= PROG_DZWIEKU:
+                n_ponad += 1
+
             now = time.ticks_ms()
-            if time.ticks_diff(now, ostatni_log) >= 5000:
-                print("[MIC] peak={} | max_5s={} (thr={})".format(
-                    szczyt_audio, max_audio_5s, PROG_DZWIEKU
+            if LOGI and time.ticks_diff(now, ostatni_log) >= LOG_CO_MS:
+                print("[MIC] peak now={} max={} | windows={} over_thr={} zero={} | thr={}{}".format(
+                    szczyt_audio, max_audio_5s, n_okien, n_ponad, n_zero, PROG_DZWIEKU,
+                    " | vib max_delta={}".format(max_delta) if CZUJNIK_DRGAN else ""
                 ))
+                if n_zero == n_okien:
+                    print("[MIC] !!! only zeros: microphone not connected / no I2S data")
                 ostatni_log = now
                 max_audio_5s = 0
+                n_okien = n_ponad = n_zero = 0
 
             vib_hit = CZUJNIK_DRGAN and (vib_hits >= MIN_TRAFIEN_DRGAN)
             aud_hit = szczyt_audio >= PROG_DZWIEKU
@@ -1149,8 +1241,87 @@ def _poczekaj_na_czujniki_lub_heartbeat(ostatni_hb_ms, baza_adc):
 
 
 
+def _statystyki_kanalu(buf, n, off):
+    """min, max, mean, RMS around the mean, zero count of the upper 16 bits of one I2S channel."""
+    lo, hi, suma, s2, zera, k = 32767, -32768, 0, 0, 0, 0
+    for i in range(off, n - 1, 8):
+        v = buf[i] | (buf[i + 1] << 8)
+        if v >= 32768:
+            v -= 65536
+        lo = v if v < lo else lo
+        hi = v if v > hi else hi
+        suma += v
+        s2 += v * v
+        if v == 0:
+            zera += 1
+        k += 1
+    if k == 0:
+        return 0, 0, 0, 0.0, 0, 0
+    sr = suma / k
+    var = s2 / k - sr * sr
+    return lo, hi, sr, math.sqrt(var if var > 0 else 0.0), zera, k
+
+
+def _test_mikrofonu(czas_ms=1000):
+    """Power-on check of the INMP441: stats of both I2S channels and a verdict."""
+    print("[TEST MIC] pins SCK={} WS={} SD={}, I2S_CHANNEL={}, {} Hz".format(
+        PIN_I2S_SCK, PIN_I2S_WS, PIN_I2S_SD, I2S_CHANNEL, CZESTOTLIWOSC_I2S_HZ))
+    view = memoryview(_BUF_I2S)
+    try:
+        audio = _otworz_i2s_nasluch()
+    except Exception as e:
+        print("[TEST MIC] !!! I2S open failed:", e)
+        return
+    try:
+        for _ in range(40):
+            audio.readinto(view)
+        n = audio.readinto(view)
+        print("[TEST MIC] read {} B, first frames (hex):".format(n),
+              " ".join("{:02x}".format(_BUF_I2S[i]) for i in range(16)))
+        wyniki = []
+        for kanal in (0, 1):
+            st = [32767, -32768, 0.0, 0.0, 0, 0]
+            szczyt = 0
+            t0 = time.ticks_ms()
+            while time.ticks_diff(time.ticks_ms(), t0) < czas_ms // 2:
+                n = audio.readinto(view)
+                lo, hi, sr, rms, zera, k = _statystyki_kanalu(_BUF_I2S, n, kanal * 4 + 2)
+                st[0] = min(st[0], lo)
+                st[1] = max(st[1], hi)
+                st[2] += sr * k
+                st[3] += rms * rms * k
+                st[4] += zera
+                st[5] += k
+                p = max(hi - sr, sr - lo)
+                szczyt = p if p > szczyt else szczyt
+            k = st[5] if st[5] else 1
+            rms = math.sqrt(st[3] / k)
+            print("[TEST MIC] channel {}{}: min={} max={} mean={:.0f} RMS={:.0f} peak={:.0f} zeros={:.0f}%".format(
+                kanal, " (used)" if kanal == I2S_CHANNEL else "", st[0], st[1], st[2] / k, rms,
+                szczyt, 100.0 * st[4] / k))
+            wyniki.append((rms, st[4] / k, szczyt))
+        rms, zera, szczyt = wyniki[I2S_CHANNEL]
+        rms_inny = wyniki[1 - I2S_CHANNEL][0]
+        if zera > 0.95 and rms_inny < 1:
+            print("[TEST MIC] !!! no data on both channels: check SD wire (GPIO{}), VDD 3.3 V, GND".format(PIN_I2S_SD))
+        elif rms < 1 and rms_inny >= 1:
+            print("[TEST MIC] !!! signal on the OTHER channel: set I2S_CHANNEL = {} (or L/R pin)".format(1 - I2S_CHANNEL))
+        elif rms < 1:
+            print("[TEST MIC] !!! constant value: microphone not powered or WS/SCK swapped")
+        else:
+            print("[TEST MIC] OK. Quiet-room peak ~{:.0f} -> PROG_DZWIEKU ~{:.0f} (now {})".format(
+                szczyt, 1.5 * szczyt, PROG_DZWIEKU))
+            print("[TEST MIC] 12-bit RMS for the model ~{:.0f} (speaker should give 40..400)".format(
+                rms / (1 << I2S_PRZESUNIECIE)))
+    except Exception as e:
+        print("[TEST MIC] !!! error:", e)
+    finally:
+        audio.deinit()
+
+
 def main():
     print("[START] Trigger -> Analyze (V2 MLP) loop, min boot_id:", MIN_BOOT_ID)
+    _test_mikrofonu()
     baza_adc = _kalibruj_baze_adc()
     print("[ADC] Baseline GPIO{}: {} (enabled={}, thr={})".format(
         PIN_VIB_GPIO, baza_adc, CZUJNIK_DRGAN, PROG_DRGAN
@@ -1179,6 +1350,13 @@ def main():
                 print("[ANALIZA] logit={:.2f} | alarm={} | pewnosc={}".format(
                     lg, czy_alarm, pewnosc
                 ))
+                if not czy_alarm and V2_OSTATNI[1] and DRUGA_SESJA:
+                    print("[ANALIZA] Suspicious -> second session to confirm...")
+                    czy_alarm, rodzaj, pewnosc = analizuj_sygnaly(aud_hit, vib_hit,
+                                                                  poprzednia_podejrzana=True)
+                    print("[ANALIZA] logit={:.2f} | alarm={} | pewnosc={}".format(
+                        V2_OSTATNI[0], czy_alarm, pewnosc
+                    ))
                 if czy_alarm:
                     zrodla = (1 if aud_hit else 0) | (2 if vib_hit else 0)
                     ramka, info = ramka_alarm(odczytaj_boot_id(), 88, pewnosc=pewnosc,

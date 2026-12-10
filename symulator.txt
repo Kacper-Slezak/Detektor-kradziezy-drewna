@@ -1,0 +1,19 @@
+Kradziez
+
+.venv/bin/python -m tools.simulator --api http://srv18.mikr.us:20376 --sensors 70B3D57ED00D0009 --target 70B3D57ED00D0009 --scenario theft --once
+
+ Tylko wibracje
+
+.venv/bin/python -m tools.simulator --api http://srv18.mikr.us:20376 --sensors 70B3D57ED00D0009 --target 70B3D57ED00D0009 --scenario false-alarm --once
+
+BOOT
+.venv/bin/python -m tools.simulator --api http://srv18.mikr.us:20376 --sensors 70B3D57ED00D0009 --scenario normal --alarm-chance 0 --once
+
+Bateria słabnie
+.venv/bin/python -m tools.simulator --api http://srv18.mikr.us:20376 --sensors 70B3D57ED00D0009 --target 70B3D57ED00D0009 --scenario battery-drain --interval 5
+
+
+❯ TOKEN=$(curl -s -X POST https://srv18-20376.wykr.es/api/v1/auth/login -H 'Content-Type: application/json' -d '{"login":"admin","password":"tajne12345"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
+Detektor-kradziezy-drewna on  feat/detection-demo-mode [?]
+❯  curl -i -X POST https://srv18-20376.wykr.es/api/v1/sensors/70B3D57ED00D0009/reset-boot -H "Authorization: Bearer $TOKEN"
