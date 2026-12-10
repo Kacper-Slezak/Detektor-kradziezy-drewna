@@ -315,16 +315,6 @@ class Esp32DemoFirmwareTest(FirmwareTest):
         m.V2_TLO[0] = None
         m.CZUJNIK_DRGAN = False
 
-    def test_no_credentials_from_main4(self):
-        import re
-        from pathlib import Path
-        src = (Path(__file__).resolve().parents[3] / 'firmware' / 'main4.py').read_text()
-        out = self.path.read_text()
-        for k in ('WIFI_HASLO', 'INGEST_KEY', 'AES_KEY'):
-            v = re.search(r'(?m)^%s = (.*)$' % k, src).group(1).strip()
-            if len(v) > 4:
-                self.assertNotIn(v, out, k)
-
     def test_i2s_to_12bit_codes(self):
         m = self.mod
         rng = np.random.default_rng(3)

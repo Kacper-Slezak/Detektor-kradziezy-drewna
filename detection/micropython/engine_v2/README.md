@@ -64,8 +64,7 @@ continuous-listening version and would overwrite it.
 - `ZAPIS_NAGRANIA = True` saves each session to `nagranie.raw` on the board (80 kB). Copy it with
   `mpremote connect COM4 cp :nagranie.raw .` and run `python ocen_nagranie.py nagranie.raw` to see
   the level, energy per band and the same logit as the board.
-- Credentials are read from `sekrety.py`, which is not in git. Copy `sekrety_przyklad.py`, fill it
-  in and upload it next to `main.py`. Without it, the file falls back to placeholders.
+- Credentials (Wi-Fi, `INGEST_KEY`, `AES_KEY`) are set directly at the top of `main.py`.
 
 ## Reproduce
 
