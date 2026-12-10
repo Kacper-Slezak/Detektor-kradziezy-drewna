@@ -256,9 +256,20 @@ def rozbierz_url(url):
 HOST, PORT, PREFIKS = rozbierz_url(API_URL)
 
 
-def polacz_wifi():
+def rozlacz_wifi():
+    try:
+        wlan = network.WLAN(network.STA_IF)
+        if wlan.isconnected():
+            wlan.disconnect()
+            time.sleep_ms(100)
+        wlan.active(False)
+    except Exception:
+        pass
+
+
+def polacz_wifi(wymus_reset=False):
     wlan = network.WLAN(network.STA_IF)
-    if wlan.isconnected():
+    if not wymus_reset and wlan.isconnected():
         return wlan
     Pin(21, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
     if hasattr(network, "country"):
@@ -269,6 +280,10 @@ def polacz_wifi():
     time.sleep_ms(500)
     try:
         wlan.config(pm=wlan.PM_NONE)
+    except Exception:
+        pass
+    try:
+        wlan.config(txpower=13)  # Mniejsze skoki pradu na USB (stabilniejszy handshake)
     except Exception:
         pass
     for proba in range(3):
@@ -357,7 +372,7 @@ def wyslij_payload(ramka, info=None):
 def wyslij_bezpiecznie(ramka, info=None):
     for proba in range(4):
         try:
-            polacz_wifi()
+            polacz_wifi(wymus_reset=(proba > 0))
             if not wyslij_payload(ramka, info=info):
                 print("[TX] Rejected")
                 return False
@@ -365,6 +380,7 @@ def wyslij_bezpiecznie(ramka, info=None):
             return True
         except Exception as e:
             print("[TX] Error (try {}):".format(proba + 1), type(e).__name__, e)
+            rozlacz_wifi()
             time.sleep_ms(600)
     gc.collect()
     return False
