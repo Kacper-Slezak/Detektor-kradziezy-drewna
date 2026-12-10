@@ -1105,9 +1105,21 @@ def score(vec, model):
     return out * model['S2'] + model['B2']
 
 
-# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json)
-V2_T_HIGH = -1.0
-V2_T_SUSP = -2.0
+# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json): demo model
+# + FSD50K speech/crowd/singing/music as negatives
+# + demo engine files through the simulated speaker: catterpillar.wav, soundsofchanges.eu
+#   tractor-ursus-c-342-engine and tractor-lanz-buldog-hl-12-engine-in-operation (CC BY 4.0)
+# + the board recording of the engine (speaker 60%).
+# Holdout (last third of each file / 25% of people clips): speaker engines 100% >= 0.0,
+# board recording 90% >= -1.0 and 100% >= -2.0, people 6.8% >= -1.0 (n=455), music 12.1% (n=173).
+# Raised after the board test 2026-12-10 (Kiryl): music alone (Stayin' Alive) scored +0.14 and
+# alarmed at -1.0; Caterpillar at 60% scored 5.29 / 6.07. At 2.0 / 1.0 on the holdout: people
+# 0.4% (n=455), music 2.3% (n=173), Caterpillar via speaker 93% at once, Ursus/Lanz 100%.
+# 2026-12-11: crowd talk through the speaker scored 1.80 on the board (2.0/1.0 would start a
+# second session and could alarm). Board engines: min 3.05 (Caterpillar 40% + talk), 4.40-6.07
+# at 45-60%. Threshold in the middle of the gap; T_SUSP = T_HIGH switches the 2nd session off.
+V2_T_HIGH = 2.4
+V2_T_SUSP = 2.4
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
