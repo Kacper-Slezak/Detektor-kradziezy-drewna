@@ -1041,8 +1041,11 @@ def score(vec, model):
 # + the board recording of the engine (speaker 60%).
 # Holdout (last third of each file / 25% of people clips): speaker engines 100% >= 0.0,
 # board recording 90% >= -1.0 and 100% >= -2.0, people 6.8% >= -1.0 (n=455), music 12.1% (n=173).
-V2_T_HIGH = -1.0
-V2_T_SUSP = -2.0
+# Raised after the board test 2026-12-10 (Kiryl): music alone (Stayin' Alive) scored +0.14 and
+# alarmed at -1.0; Caterpillar at 60% scored 5.29 / 6.07. At 2.0 / 1.0 on the holdout: people
+# 0.4% (n=455), music 2.3% (n=173), Caterpillar via speaker 93% at once, Ursus/Lanz 100%.
+V2_T_HIGH = 2.0
+V2_T_SUSP = 1.0
 V2_TRYB_POKAZ = True
 V2_PO_ALARMIE_MS = 60000
 V2_MODELS = (
