@@ -266,7 +266,7 @@ def rozlacz_wifi():
             pass
         time.sleep_ms(150)
         wlan.active(False)
-        time.sleep_ms(200)
+        time.sleep_ms(300)
     except Exception:
         pass
 
@@ -274,12 +274,13 @@ def rozlacz_wifi():
 def polacz_wifi(wymus_reset=False):
     wlan = network.WLAN(network.STA_IF)
     if wymus_reset or not wlan.isconnected():
-        rozlacz_wifi()
-        Pin(21, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
+        Pin(16, Pin.OUT, value=0)  # Przelacznik anteny Wi-Fi na LoPy4 (0 = antena wewnetrzna)
         if hasattr(network, "country"):
             network.country("PL")
+        if wymus_reset:
+            rozlacz_wifi()
         wlan.active(True)
-        time.sleep_ms(400)
+        time.sleep_ms(1200)  # Czas na start radia i skanowanie eteru
         try:
             wlan.config(pm=wlan.PM_NONE)
         except Exception:
@@ -290,9 +291,10 @@ def polacz_wifi(wymus_reset=False):
             pass
 
     for proba in range(3):
-        if wlan.isconnected() and not wymus_reset:
-            return wlan
-        wymus_reset = False
+        if wlan.isconnected():
+            cfg = wlan.ifconfig()
+            if cfg[0] != "0.0.0.0":
+                return wlan
         print("[WIFI] Connecting to '{}' (try {})".format(WIFI_SSID, proba + 1))
         try:
             wlan.connect(WIFI_SSID, WIFI_HASLO)
@@ -304,12 +306,14 @@ def polacz_wifi(wymus_reset=False):
                 cfg = wlan.ifconfig()
                 if cfg[0] != "0.0.0.0":
                     print("[WIFI] Connected", cfg[0])
-                    time.sleep_ms(200)
+                    time.sleep_ms(300)
                     return wlan
         print("[WIFI] Try {} failed, status={}".format(proba + 1, wlan.status()))
-        rozlacz_wifi()
-        wlan.active(True)
-        time.sleep_ms(500)
+        try:
+            wlan.disconnect()
+        except Exception:
+            pass
+        time.sleep_ms(1000)
 
     raise OSError("WiFi timeout (status={})".format(wlan.status()))
 
@@ -430,7 +434,6 @@ def wyslij_bezpiecznie(ramka, info=None, kolejkowac_alarm=False):
             return True
         except Exception as e:
             print("[TX] Error (try {}):".format(proba + 1), type(e).__name__, e)
-            rozlacz_wifi()
             time.sleep_ms(400)
 
     if kolejkowac_alarm:
@@ -1105,19 +1108,7 @@ def score(vec, model):
     return out * model['S2'] + model['B2']
 
 
-# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json): demo model
-# + FSD50K speech/crowd/singing/music as negatives
-# + demo engine files through the simulated speaker: catterpillar.wav, soundsofchanges.eu
-#   tractor-ursus-c-342-engine and tractor-lanz-buldog-hl-12-engine-in-operation (CC BY 4.0)
-# + the board recording of the engine (speaker 60%).
-# Holdout (last third of each file / 25% of people clips): speaker engines 100% >= 0.0,
-# board recording 90% >= -1.0 and 100% >= -2.0, people 6.8% >= -1.0 (n=455), music 12.1% (n=173).
-# Raised after the board test 2026-12-10 (Kiryl): music alone (Stayin' Alive) scored +0.14 and
-# alarmed at -1.0; Caterpillar at 60% scored 5.29 / 6.07. At 2.0 / 1.0 on the holdout: people
-# 0.4% (n=455), music 2.3% (n=173), Caterpillar via speaker 93% at once, Ursus/Lanz 100%.
-# 2026-12-11: crowd talk through the speaker scored 1.80 on the board (2.0/1.0 would start a
-# second session and could alarm). Board engines: min 3.05 (Caterpillar 40% + talk), 4.40-6.07
-# at 45-60%. Threshold in the middle of the gap; T_SUSP = T_HIGH switches the 2nd session off.
+# Demo model 2 (engine_v2/train_demo_people.py -> model_pokaz2.json)
 V2_T_HIGH = 2.4
 V2_T_SUSP = 2.4
 V2_TRYB_POKAZ = True
