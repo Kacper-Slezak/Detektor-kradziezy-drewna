@@ -79,3 +79,4 @@ docs/.trash/
 
 # automat wdrożenia na serwerze (deploy/auto-update.sh)
 deploy/.auto-update-failed
+*:Zone.Identifier

@@ -46,6 +46,26 @@ All features are ratios or correlations, so the microphone gain does not change 
 | `fsd50k_extract.py` | extracts the held-out FSD50K clips from the split archive |
 | `test_v2_device.py` | parity (device code vs numpy, 1e-4), gain invariance, `main.py` logit parity, wake state machine |
 
+## Demo firmware for a generic ESP32
+
+`deploy/v2_pokaz_esp32/main.py` runs on a generic ESP32 with MicroPython 1.29. It uses the
+transport from `firmware/main4.py` (Wi-Fi, protocol V3, AES-128, NVS `boot_id`, heartbeat) and the
+demo model. The file is now edited by hand. `build_main.py` (`TG_VARIANT=pokaz_esp32`) builds an older
+continuous-listening version and would overwrite it.
+
+- It waits for a loud sound: I2S peak above `PROG_DZWIEKU`, or vibration. Then it records one
+  10 s session and scores it.
+- A high logit alarms at once. A suspicious logit with `DRUGA_SESJA = True` starts a second session
+  straight away, and a second suspicious result alarms. On simulated speaker recordings this
+  raises detection from about 50% to about 90%.
+- The vibration sensor is optional (`CZUJNIK_DRGAN`). A suspicious sound plus vibration alarms at once.
+- Each session prints `[POZIOM] RMS=… clipped=…% | logit=…`. The model was trained at RMS 40..360
+  codes. Clipping above about 1% means the speaker is too close or too loud.
+- `ZAPIS_NAGRANIA = True` saves each session to `nagranie.raw` on the board (80 kB). Copy it with
+  `mpremote connect COM4 cp :nagranie.raw .` and run `python ocen_nagranie.py nagranie.raw` to see
+  the level, energy per band and the same logit as the board.
+- Credentials (Wi-Fi, `INGEST_KEY`, `AES_KEY`) are set directly at the top of `main.py`.
+
 ## Reproduce
 
 Python 3.12 and numpy only.

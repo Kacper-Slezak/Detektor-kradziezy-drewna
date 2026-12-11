@@ -34,12 +34,13 @@ for _k in range(1, 39):
         V2_HUM[_b] = 1
 
 
+_ITEM = {'f': 4, 'H': 2, 'B': 1, 'h': 2}
+
+
 def _zeros(tc, n):
-    a = array(tc, range(n))
-    z = 0.0 if tc == 'f' else 0
-    for i in range(n):
-        a[i] = z
-    return a
+    """Zero-filled array in one allocation (array from an iterable grows piece by piece and
+    fragments the MicroPython heap)."""
+    return array(tc, bytearray(n * _ITEM[tc]))
 
 
 class V2State:
